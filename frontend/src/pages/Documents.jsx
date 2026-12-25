@@ -887,7 +887,7 @@ export default function Documents() {
 
               {/* Collaborative Rich Text Editor with Session Epoch Key */}
               <TipTapEditor
-                key={`${selectedDoc._id}_${collabSessionEpoch}`}
+                key={`${selectedDoc._id}_${collabSessionEpoch}_${collabYDoc ? "collab" : "local"}`}
                 content={selectedDoc.content}
                 readOnly={!canEditCurrentDoc}
                 onChange={handleEditorChange}
