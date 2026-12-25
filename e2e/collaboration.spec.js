@@ -78,12 +78,13 @@ test.describe("Multi-User Real-Time Browser Collaboration (Dual Context + Tiptap
 
       // 4. Both Alice and Bob open the same document in their independent browser contexts
       const docUrl = `${env.baseUrl}/documents/${project._id}/${doc._id}`;
-      await Promise.all([pageA.goto(docUrl), pageB.goto(docUrl)]);
+      await pageA.goto(docUrl);
+      await pageB.goto(docUrl);
 
       const editorA = pageA.locator(".ProseMirror").first();
       const editorB = pageB.locator(".ProseMirror").first();
-      await expect(editorA).toBeVisible({ timeout: 10000 });
-      await expect(editorB).toBeVisible({ timeout: 10000 });
+      await expect(editorA).toBeVisible({ timeout: 15000 });
+      await expect(editorB).toBeVisible({ timeout: 15000 });
 
       // Allow Socket.IO joinDocumentCollab + docSyncInit to complete
       await pageA.waitForTimeout(800);

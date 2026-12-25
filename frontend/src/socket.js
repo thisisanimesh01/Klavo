@@ -8,6 +8,12 @@ const SOCKET_URL =
 // create socket but don't auto connect, so we can join user room only when we have user id
 const socket = io(SOCKET_URL, {
   autoConnect: false,
+  withCredentials: true,
+  auth: (cb) => {
+    const token =
+      typeof localStorage !== "undefined" ? localStorage.getItem("klavo_access_token") : null;
+    cb(token ? { token } : {});
+  },
   transports: ["websocket", "polling"],
   reconnection: true,
   reconnectionAttempts: Infinity,

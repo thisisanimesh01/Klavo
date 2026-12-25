@@ -40,9 +40,20 @@ export function attachSocketIO(server, app) {
   // Socket.IO Authentication Middleware
   io.use(async (socket, next) => {
     try {
-      const token =
+      let token =
         socket.handshake.auth?.token ||
         socket.handshake.headers?.authorization?.replace(/^Bearer\s+/i, "");
+
+      if (!token && socket.handshake.headers?.cookie) {
+        const cookies = socket.handshake.headers.cookie.split(";");
+        for (const c of cookies) {
+          const [k, ...v] = c.trim().split("=");
+          if (k === "token") {
+            token = decodeURIComponent(v.join("="));
+            break;
+          }
+        }
+      }
 
       if (!token) {
         return next(new Error("Authentication error: No token provided"));
