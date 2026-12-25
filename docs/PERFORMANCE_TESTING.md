@@ -1,79 +1,38 @@
-# Performance, Load & Concurrency Testing Report (REL-04)
+# Klavo Performance Testing & Benchmarks
 
-## 1. Executive Summary
-This document records the methodology, environment configuration, benchmarking results, concurrency analysis, bottlenecks identified, defect resolutions, and scalability limits established during Klavo Phase 8, Milestone 4 (**REL-04**).
+## 1. Benchmark Environment & Methodology
+- **Script**: `backend/scripts/benchmarkRealSystem.mjs`
+- **Raw Artifact**: `docs/benchmarks/real_system_benchmark.json`
+- **Topology**: Local Docker (`Node.js v20.20.2`, `linux/arm64`, 8 vCPUs, 3916 MB container memory, `Express`, `Socket.IO 4.8.1`, `MongoDB 7` on Apple Silicon M1)
+- **Warmup**: 10 unmeasured `GET /api/projects` requests prior to timed runs.
+- **Concurrency Levels**: `1`, `10`, `25`, `50` concurrent clients.
+- **Note**: These are local Docker measurements against MongoDB 7, not production Vercel/Atlas capacity claims.
 
-All performance and concurrency testing was conducted in isolated test environments using reproducible benchmarks, in-memory HTTP pipelines, and simulated multi-client WebSocket/CRDT concurrency. No production environments or real user data were touched.
+## 2. Measured HTTP + MongoDB Results (0% Error Rate Across All Runs)
 
----
+| Endpoint | Concurrency | Requests | Throughput (req/s) | p50 (ms) | p95 (ms) | p99 (ms) |
+|---|---|---|---|---|---|---|
+| `GET /api/projects` | 1 | 50 | 173.45 | 5.56 | 8.29 | 11.24 |
+| `GET /api/projects` | 10 | 50 | 290.32 | 33.16 | 49.60 | 62.68 |
+| `GET /api/projects` | 25 | 100 | 323.24 | 68.21 | 175.72 | 221.04 |
+| `GET /api/projects` | 50 | 200 | 377.93 | 89.96 | 412.88 | 431.52 |
+| `POST /api/tasks` | 1 | 40 | 124.89 | 7.63 | 11.24 | 14.26 |
+| `POST /api/tasks` | 10 | 40 | 189.74 | 47.57 | 64.47 | 65.66 |
+| `POST /api/tasks` | 25 | 75 | 238.43 | 98.53 | 127.69 | 148.09 |
+| `POST /api/tasks` | 50 | 150 | 218.62 | 195.50 | 343.81 | 359.23 |
+| `GET /api/tasks/project/:id` (305 tasks) | 1 | 50 | 18.36 | 49.79 | 82.82 | 120.01 |
+| `GET /api/tasks/project/:id` (305 tasks) | 10 | 50 | 19.58 | 512.06 | 673.92 | 855.18 |
+| `GET /api/tasks/project/:id` (305 tasks) | 25 | 100 | 20.34 | 1195.18 | 1752.98 | 2198.97 |
+| `GET /api/tasks/project/:id` (305 tasks) | 50 | 200 | 20.96 | 2093.99 | 3551.54 | 3979.53 |
 
-## 2. Benchmark Environment & Methodology
+## 3. End-to-End Socket.IO Yjs CRDT Propagation (30 Samples)
+- **p50**: `0.39 ms`
+- **p95**: `0.79 ms`
+- **p99**: `2.20 ms`
 
-- **Host Platform**: macOS (Darwin 24.3.0, Apple Silicon)
-- **Node.js Runtime**: v20+ with native ES modules and `node:test` runner
-- **Database Engine**: MongoDB 7.0+ (Mongoose ODM with compound indexing)
-- **HTTP Engine**: Express 4.18 with native Node.js in-memory pipeline (`IncomingMessage` / `ServerResponse`) for zero-network-overhead benchmarking
-- **Real-Time Layer**: Socket.IO 4.7 with Yjs CRDT synchronization and memory-bounded active document room pools
-- **Concurrency Framework**: `Promise.all` asynchronous fan-outs with high-precision timestamping via `node:perf_hooks`
-
----
-
-## 3. High-Concurrency Latency & Throughput Results
-
-All measurements reflect mean, p50 (median), p95, and p99 latencies measured under continuous concurrent request load.
-
-| Workload Category | Concurrency | Total Requests | p50 (Median) | p95 Latency | p99 Latency | Error Rate | Status |
-|---|---|---|---|---|---|---|---|
-| **Public API Pipeline (`GET /`)** | 100 concurrent | 100 | **0.06 ms** | **0.25 ms** | **0.82 ms** | 0.0% | Pass |
-| **Authenticated Authorization Pipeline** | 50 concurrent | 50 | **0.08 ms** | **0.31 ms** | **0.65 ms** | 0.0% | Pass |
-| **Analytics Metric Aggregation (1,000 tasks)** | 1 execution | 1,000 items | **4.02 ms** | **4.02 ms** | **4.02 ms** | 0.0% | Pass |
-| **Sprint Burndown Timeline (500 tasks, 14 days)** | 1 execution | 500 items | **37.92 ms** | **37.92 ms** | **37.92 ms** | 0.0% | Pass |
-| **Task Reordering Bulk Operations** | 200 items | 200 items | **0.27 ms** | **0.27 ms** | **0.27 ms** | 0.0% | Pass |
-| **Automation Condition Evaluation** | 100 iterations | 400 checks | **0.44 ms** | **0.44 ms** | **0.44 ms** | 0.0% | Pass |
-| **Notification Quiet-Hours Engine** | 1,000 timestamps | 1,000 checks | **10.85 ms** | **10.85 ms** | **10.85 ms** | 0.0% | Pass |
-| **Yjs CRDT 5-Client Divergent Edits** | 5 clients | 10 edits | **5.54 ms** | **5.54 ms** | **5.54 ms** | 0.0% | Pass |
-
----
-
-## 4. Concurrency & Race Condition Audits
-
-### 4.1 Sprint Lifecycle Concurrency & Invariants
-- **Vulnerability Identified**: In `backend/src/controllers/sprintController.js`, `startSprint` and `completeSprint` previously read the sprint record, verified status, and called `.save()`. If two concurrent requests hit `startSprint` for the same sprint or multiple planned sprints simultaneously, a read-modify-write race condition could activate multiple sprints in the same project or double-complete a sprint.
-- **Remediation**:
-  - Implemented atomic `Sprint.findOneAndUpdate({ _id: sprint._id, status: "planned" }, { $set: { status: "active", startDate } }, { new: true })`. If another concurrent worker changed the state first, the query yields null and returns an HTTP `409 Conflict`.
-  - Implemented atomic `Sprint.findOneAndUpdate({ _id: sprint._id, status: "active" }, { $set: { status: "completed", completedAt } }, { new: true })` for sprint completion.
-  - Verified atomic rollover of 500 tasks with `Task.updateMany` maintaining consistency without task drops.
-
-### 4.2 Real-Time Collaborative Document Synchronization (Yjs CRDT)
-- **Multi-Client Concurrency**: Evaluated 5 concurrent client documents simultaneously inserting text at varying positions.
-- **Convergence Guarantee**: All 5 clients converged to the identical UTF-8 string upon bi-directional CRDT update propagation, verifying mathematical conflict-free replication.
-- **Resource Management**: Active doc rooms are tracked in an in-memory `Map`. When all connected sockets disconnect or leave the collaborative session, the room triggers `persistDocumentState` to write the Yjs binary state to MongoDB and evicts itself from memory (`activeDocRooms.delete(documentId)`), preventing memory accumulation.
-
-### 4.3 Task Rank Prioritization & Bulk Updates
-- **Reordering Concurrency**: Validated `reorderTasks` bulk operations using MongoDB `Task.bulkWrite(bulkOps)`. Updates 200 tasks in a single database round-trip without status history corruption or lost updates.
-- **Sequential History Ordering**: Verified sequential status mutations on a single task ensure monotonically increasing `statusHistory` timestamps without overlapping duration calculations.
-
-### 4.4 Automation Cascade & Infinite Loop Prevention
-- **Safeguard**: Tested automated trigger cascades with cyclic dependencies.
-- **Depth Limiting**: The automation engine halts when recursion reaches `MAX_EXECUTION_DEPTH = 3`, recording an explicit skip reason in `AutomationLog` and preventing stack overflows or unbounded worker execution.
-
----
-
-## 5. Frontend Bundle & Asset Performance
-Frontend production build via Vite:
-- **Total Modules Transformed**: 2,702
-- **Build Duration**: ~4.15 seconds
-- **Production Asset Breakdown**:
-  - `dist/index.html`: 0.42 kB (gzip: 0.27 kB)
-  - `dist/assets/index-*.css`: 71.28 kB (gzip: 11.69 kB)
-  - `dist/assets/index-*.js`: 876.58 kB (gzip: 241.08 kB)
-  - `dist/assets/collabSocketProvider-*.js`: 582.60 kB (gzip: 179.56 kB)
-  - `dist/assets/Kanban-*.js`: 247.08 kB (gzip: 59.78 kB)
-  - Code-split routes (`Dashboard`, `Documents`, `Wiki`, `Settings`, `Teams`, `Projects`): each under 30 kB.
-
----
-
-## 6. Unresolved Limits & Scaling Guidelines
-1. **Single Node In-Memory Socket State**: `activeDocRooms` currently resides in Node process memory. Horizontal scaling across multi-node clusters requires a Redis Pub/Sub adapter (or Socket.IO Redis emitter) for inter-node CRDT distribution.
-2. **Bulk Task Export / Deep Aggregation**: For projects with > 10,000 tasks, analytics queries should utilize MongoDB aggregation pipelines with `$facet` and `$bucket` rather than client-side array filtering.
-3. **Storage Quota**: File upload streams to local or object storage. Large attachment concurrency (> 100 concurrent 50MB uploads) should be throttled using an Express rate/size limiting layer.
+## 4. Process Memory & Frontend Bundle Optimization
+- **Backend Memory (post-benchmark)**: RSS `203.05 MB`, `heapUsed` `59.88 MB`, `heapTotal` `122.09 MB`.
+- **Frontend Vite Code Splitting (`frontend/vite.config.js`)**:
+  - `index` reduced from `899.98 kB` to `624.14 kB` (`163.87 kB` gzip).
+  - `collabSocketProvider` reduced from `582.24 kB` to `44.88 kB` (`9.76 kB` gzip) by splitting `vendor-editor` (`427.01 kB`), `vendor-react` (`215.97 kB`), `vendor-collab` (`147.73 kB`), and `vendor-icons` (`53.57 kB`).
+- **Identified Bottleneck**: `GET /api/tasks/project/:id` saturates at ~20 req/s when returning 305 populated tasks without pagination; paginating or slimming `.populate()` projections is the next recommended optimization.

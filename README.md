@@ -151,10 +151,37 @@ npx playwright test
 node scripts/scan_secrets.js
 ```
 
+## Reproducible Local Demo (Docker)
+
+```bash
+docker compose up -d
+# Optional synthetic demo dataset (never run against production):
+docker compose exec backend node scripts/seedDemo.mjs
+```
+
+- `VITE_SOCKET_URL` can be configured independently from `VITE_BACKEND_URL` for deployments separating stateless REST (Vercel) from stateful Socket.IO/Yjs workers.
+
+## Verified Benchmarks (Local Docker, MongoDB 7, Node 20)
+
+- `GET /api/projects`: up to `377.93 req/s` (`p50: 5.56 ms` at c=1, `89.96 ms` at c=50, `0%` errors)
+- `POST /api/tasks`: up to `238.43 req/s` (`p50: 7.63 ms` at c=1, `195.50 ms` at c=50, `0%` errors)
+- Socket.IO + Yjs CRDT propagation: `p50: 0.39 ms`, `p95: 0.79 ms`, `p99: 2.20 ms`
+- See [Performance Testing](docs/PERFORMANCE_TESTING.md) and [raw JSON](docs/benchmarks/real_system_benchmark.json).
+
+## Known Limitations
+
+- Enterprise SAML 2.0 / OIDC SSO is intentionally disabled (fail-closed) until XML-DSig X.509 / JWKS cryptographic verification is integrated.
+- `GET /api/tasks/project/:id` returns unpaginated populated tasks (`~20 req/s` at 305 tasks); pagination is recommended for large projects.
+
 ## Documentation
 
-Full architectural guides and specifications:
-- [Vercel Serverless Deployment Guide](docs/VERCEL_DEPLOYMENT.md)
+Full architectural guides, audits, and placement documentation:
+- [Placement Readiness & 30+ Interview Q&As](docs/PLACEMENT_READINESS.md)
+- [Final Placement Audit](docs/KLAVO_PLACEMENT_FINAL_AUDIT.md)
+- [Security Audit](docs/SECURITY_AUDIT.md)
+- [Testing Strategy](docs/TESTING.md)
+- [Performance Testing](docs/PERFORMANCE_TESTING.md)
+- [Vercel & Real-Time Deployment Guide](docs/VERCEL_DEPLOYMENT.md)
 - [Enterprise Architecture](docs/ENTERPRISE_ARCHITECTURE.md)
 - [Real-Time Collaboration](docs/COLLABORATION.md)
 - [Automation Engine](docs/AUTOMATION_ARCHITECTURE.md)

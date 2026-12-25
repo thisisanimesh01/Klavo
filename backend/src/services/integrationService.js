@@ -145,13 +145,17 @@ export class IntegrationService {
    * Safely links to task when commit or PR mentions task ID or title keywords.
    */
   async processGitHubWebhook({ workspaceId, event, payload, signature, secret }) {
-    // 1. Verify signature if secret configured
-    if (secret && signature) {
-      const { verifyWebhookSignature } = await import("../utils/cryptoHelpers.js");
-      const isValid = verifyWebhookSignature(payload, signature, secret);
-      if (!isValid) {
-        throw new Error("Invalid GitHub webhook signature");
-      }
+    // 1. Always require a configured webhook secret and valid HMAC signature
+    if (!secret) {
+      throw new Error("GitHub webhook secret is not configured for this workspace");
+    }
+    if (!signature) {
+      throw new Error("Missing GitHub webhook signature");
+    }
+    const { verifyWebhookSignature } = await import("../utils/cryptoHelpers.js");
+    const isValid = verifyWebhookSignature(payload, signature, secret);
+    if (!isValid) {
+      throw new Error("Invalid GitHub webhook signature");
     }
 
     const activities = [];

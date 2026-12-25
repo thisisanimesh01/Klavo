@@ -26,7 +26,8 @@ export class RedisCoordinator extends EventEmitter {
     this.subSocket = null;
     this.subscribers = new Map();
     this.pendingCommands = [];
-    this.commandBuffer = "";
+    this.commandBuffer = Buffer.alloc(0);
+    this.subBuffer = Buffer.alloc(0);
     this.forceConnect = options.forceConnect || false;
     this.transport = options.transport || null; // Optional mock transport for in-process isolated tests
 
@@ -51,7 +52,9 @@ export class RedisCoordinator extends EventEmitter {
     if (this.transport) {
       this.connected = true;
       this.socket = this.transport;
-      this.transport.on("data", (data) => this._handleResponse(data.toString("utf8")));
+      this.transport.on("data", (data) =>
+        this._handleResponse(Buffer.isBuffer(data) ? data : Buffer.from(data, "utf8"))
+      );
       this.emit("connect");
       return true;
     }
@@ -82,6 +85,7 @@ export class RedisCoordinator extends EventEmitter {
 
         this.socket.on("error", (err) => {
           this.connected = false;
+          this._rejectPending(err);
           logger.warn("Redis coordinator connection error", { message: err.message });
           this.emit("error", err);
           resolve(false);
@@ -89,11 +93,12 @@ export class RedisCoordinator extends EventEmitter {
 
         this.socket.on("close", () => {
           this.connected = false;
+          this._rejectPending(new Error("Redis connection closed"));
           this.emit("close");
         });
 
         this.socket.on("data", (data) => {
-          this._handleResponse(data.toString("utf8"));
+          this._handleResponse(Buffer.isBuffer(data) ? data : Buffer.from(data, "utf8"));
         });
       } catch (err) {
         this.connected = false;
@@ -102,13 +107,21 @@ export class RedisCoordinator extends EventEmitter {
     });
   }
 
-  _formatCommand(args) {
-    let resp = `*${args.length}\r\n`;
-    for (const arg of args) {
-      const str = String(arg);
-      resp += `$${Buffer.byteLength(str)}\r\n${str}\r\n`;
+  _rejectPending(err) {
+    while (this.pendingCommands.length > 0) {
+      const cmd = this.pendingCommands.shift();
+      if (cmd) cmd.reject(err);
     }
-    return resp;
+    this.commandBuffer = Buffer.alloc(0);
+  }
+
+  _formatCommand(args) {
+    const chunks = [Buffer.from(`*${args.length}\r\n`, "utf8")];
+    for (const arg of args) {
+      const buf = Buffer.isBuffer(arg) ? arg : Buffer.from(String(arg), "utf8");
+      chunks.push(Buffer.from(`$${buf.length}\r\n`, "utf8"), buf, Buffer.from("\r\n", "utf8"));
+    }
+    return Buffer.concat(chunks);
   }
 
   async sendCommand(args) {
@@ -122,81 +135,132 @@ export class RedisCoordinator extends EventEmitter {
     });
   }
 
+  _parseRespFrame(buf) {
+    if (!buf || buf.length === 0) return null;
+    const firstChar = String.fromCharCode(buf[0]);
+    const newlineIdx = buf.indexOf("\r\n");
+    if (newlineIdx === -1) return null;
+
+    const line = buf.subarray(1, newlineIdx).toString("utf8");
+
+    if (firstChar === "+") {
+      return { value: line, rest: buf.subarray(newlineIdx + 2) };
+    }
+    if (firstChar === "-") {
+      return { error: new Error(line), rest: buf.subarray(newlineIdx + 2) };
+    }
+    if (firstChar === ":") {
+      return { value: Number(line), rest: buf.subarray(newlineIdx + 2) };
+    }
+    if (firstChar === "$") {
+      const len = Number(line);
+      if (len === -1) {
+        return { value: null, rest: buf.subarray(newlineIdx + 2) };
+      }
+      const expectedEnd = newlineIdx + 2 + len + 2;
+      if (buf.length < expectedEnd) return null;
+      const val = buf.subarray(newlineIdx + 2, newlineIdx + 2 + len).toString("utf8");
+      return { value: val, rest: buf.subarray(expectedEnd) };
+    }
+    if (firstChar === "*") {
+      const count = Number(line);
+      if (count === -1) {
+        return { value: null, rest: buf.subarray(newlineIdx + 2) };
+      }
+      let cursor = buf.subarray(newlineIdx + 2);
+      const elements = [];
+      for (let i = 0; i < count; i++) {
+        const parsed = this._parseRespFrame(cursor);
+        if (!parsed) return null;
+        if (parsed.error) return { error: parsed.error, rest: parsed.rest };
+        elements.push(parsed.value);
+        cursor = parsed.rest;
+      }
+      return { value: elements, rest: cursor };
+    }
+    return { value: line, rest: buf.subarray(newlineIdx + 2) };
+  }
+
   _handleResponse(chunk) {
-    this.commandBuffer += chunk;
+    const chunkBuf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf8");
+    this.commandBuffer = Buffer.concat([this.commandBuffer, chunkBuf]);
+
     while (this.commandBuffer.length > 0 && this.pendingCommands.length > 0) {
-      const firstChar = this.commandBuffer[0];
-      const newlineIdx = this.commandBuffer.indexOf("\r\n");
-      if (newlineIdx === -1) break;
-
-      const line = this.commandBuffer.slice(1, newlineIdx);
-
-      if (firstChar === "+") {
-        this.commandBuffer = this.commandBuffer.slice(newlineIdx + 2);
-        const cmd = this.pendingCommands.shift();
-        if (cmd) cmd.resolve(line);
-      } else if (firstChar === "-") {
-        this.commandBuffer = this.commandBuffer.slice(newlineIdx + 2);
-        const cmd = this.pendingCommands.shift();
-        if (cmd) cmd.reject(new Error(line));
-      } else if (firstChar === ":") {
-        this.commandBuffer = this.commandBuffer.slice(newlineIdx + 2);
-        const cmd = this.pendingCommands.shift();
-        if (cmd) cmd.resolve(Number(line));
-      } else if (firstChar === "$") {
-        const len = Number(line);
-        if (len === -1) {
-          this.commandBuffer = this.commandBuffer.slice(newlineIdx + 2);
-          const cmd = this.pendingCommands.shift();
-          if (cmd) cmd.resolve(null);
-        } else {
-          const expectedEnd = newlineIdx + 2 + len + 2;
-          if (this.commandBuffer.length < expectedEnd) break;
-          const val = this.commandBuffer.slice(newlineIdx + 2, newlineIdx + 2 + len);
-          this.commandBuffer = this.commandBuffer.slice(expectedEnd);
-          const cmd = this.pendingCommands.shift();
-          if (cmd) cmd.resolve(val);
-        }
-      } else if (firstChar === "*") {
-        const count = Number(line);
-        this.commandBuffer = this.commandBuffer.slice(newlineIdx + 2);
-        const elements = [];
-        let parsedAll = true;
-
-        for (let e = 0; e < count; e++) {
-          const nextNl = this.commandBuffer.indexOf("\r\n");
-          if (nextNl === -1) {
-            parsedAll = false;
-            break;
-          }
-          const itemChar = this.commandBuffer[0];
-          const itemLine = this.commandBuffer.slice(1, nextNl);
-          if (itemChar === ":") {
-            elements.push(Number(itemLine));
-            this.commandBuffer = this.commandBuffer.slice(nextNl + 2);
-          } else if (itemChar === "$") {
-            const itemLen = Number(itemLine);
-            const itemEnd = nextNl + 2 + itemLen + 2;
-            if (this.commandBuffer.length < itemEnd) {
-              parsedAll = false;
-              break;
-            }
-            elements.push(this.commandBuffer.slice(nextNl + 2, nextNl + 2 + itemLen));
-            this.commandBuffer = this.commandBuffer.slice(itemEnd);
-          } else {
-            elements.push(itemLine);
-            this.commandBuffer = this.commandBuffer.slice(nextNl + 2);
-          }
-        }
-
-        if (parsedAll) {
-          const cmd = this.pendingCommands.shift();
-          if (cmd) cmd.resolve(elements);
-        }
+      const parsed = this._parseRespFrame(this.commandBuffer);
+      if (!parsed) break;
+      this.commandBuffer = parsed.rest;
+      const cmd = this.pendingCommands.shift();
+      if (!cmd) continue;
+      if (parsed.error) {
+        cmd.reject(parsed.error);
       } else {
-        this.commandBuffer = this.commandBuffer.slice(newlineIdx + 2);
+        cmd.resolve(parsed.value);
       }
     }
+  }
+
+  async subscribe(channel, handler) {
+    if (!this.connected) return false;
+    const fullChannel = `klavo:channel:${channel}`;
+    if (!this.subscribers.has(fullChannel)) {
+      this.subscribers.set(fullChannel, new Set());
+    }
+    if (handler) {
+      this.subscribers.get(fullChannel).add(handler);
+    }
+
+    if (!this.subSocket) {
+      await new Promise((resolve) => {
+        const connectOptions = { host: this.host, port: this.port };
+        const onSubConnected = () => {
+          if (this.password) {
+            this.subSocket.write(this._formatCommand(["AUTH", this.password]));
+          }
+          resolve(true);
+        };
+        this.subSocket = this.tls
+          ? tls.connect(connectOptions, onSubConnected)
+          : net.createConnection(connectOptions, onSubConnected);
+
+        this.subSocket.on("error", (err) => {
+          logger.warn("Redis subscriber socket error", { message: err.message });
+          resolve(false);
+        });
+
+        this.subSocket.on("data", (data) => {
+          const buf = Buffer.isBuffer(data) ? data : Buffer.from(data, "utf8");
+          this.subBuffer = Buffer.concat([this.subBuffer, buf]);
+          while (this.subBuffer.length > 0) {
+            const parsed = this._parseRespFrame(this.subBuffer);
+            if (!parsed) break;
+            this.subBuffer = parsed.rest;
+            const msg = parsed.value;
+            if (Array.isArray(msg) && msg[0] === "message" && msg.length >= 3) {
+              const ch = msg[1];
+              const rawPayload = msg[2];
+              let payload = rawPayload;
+              try {
+                payload = JSON.parse(rawPayload);
+              } catch {
+                // Keep raw string
+              }
+              const handlers = this.subscribers.get(ch);
+              if (handlers) {
+                for (const fn of handlers) fn(payload, ch);
+              }
+              const shortChannel = ch.startsWith("klavo:channel:") ? ch.slice("klavo:channel:".length) : ch;
+              this.emit(shortChannel, payload);
+            }
+          }
+        });
+      });
+    }
+
+    if (this.subSocket && !this.subSocket.destroyed) {
+      this.subSocket.write(this._formatCommand(["SUBSCRIBE", fullChannel]));
+      return true;
+    }
+    return false;
   }
 
   async acquireLock(key, lockToken, ttlMs = 10000) {
@@ -239,6 +303,7 @@ export class RedisCoordinator extends EventEmitter {
 
     try {
       const now = Date.now();
+      const member = `${now}:${Math.random().toString(36).slice(2, 10)}`;
       const clearBefore = now - windowMs;
       const redisKey = `klavo:ratelimit:${key}`;
 
@@ -246,7 +311,7 @@ export class RedisCoordinator extends EventEmitter {
         redis.call('ZREMRANGEBYSCORE', KEYS[1], 0, ARGV[1])
         local current = redis.call('ZCARD', KEYS[1])
         if current < tonumber(ARGV[2]) then
-          redis.call('ZADD', KEYS[1], ARGV[3], ARGV[3])
+          redis.call('ZADD', KEYS[1], ARGV[3], ARGV[5])
           redis.call('PEXPIRE', KEYS[1], ARGV[4])
           return {1, tonumber(ARGV[2]) - current - 1}
         else
@@ -263,6 +328,7 @@ export class RedisCoordinator extends EventEmitter {
         String(maxRequests),
         String(now),
         String(windowMs),
+        member,
       ]);
 
       const allowed = Array.isArray(res) ? res[0] === 1 : res === 1;

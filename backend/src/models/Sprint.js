@@ -74,6 +74,11 @@ const sprintSchema = new mongoose.Schema(
 
 // Performance Indexes for sprints by project, team, and status
 sprintSchema.index({ projectId: 1, status: 1 });
+// Enforce at most one active sprint per project at the database level
+sprintSchema.index(
+  { projectId: 1 },
+  { unique: true, partialFilterExpression: { status: "active" } }
+);
 sprintSchema.index({ teamId: 1, status: 1 });
 sprintSchema.index({ startDate: 1, endDate: 1 });
 sprintSchema.index({ createdAt: -1 });

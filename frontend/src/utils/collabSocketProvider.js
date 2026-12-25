@@ -19,9 +19,12 @@ export class CollabSocketProvider {
     this.userInfo = userInfo;
     this.awareness = new Awareness(doc);
     this.connected = false;
+    this.status = "connecting";
     this.epoch = 1;
     this.onCollaboratorsChange = null;
     this.onDocumentReset = null;
+    this.onStatusChange = null;
+    this.onError = null;
 
     // Set initial awareness state for local user
     this.awareness.setLocalStateField("user", {
@@ -39,16 +42,54 @@ export class CollabSocketProvider {
     this._handleCollabUserJoined = this._handleCollabUserJoined.bind(this);
     this._handleCollabUserLeft = this._handleCollabUserLeft.bind(this);
     this._handleCollabCursorMoved = this._handleCollabCursorMoved.bind(this);
+    this._handleConnect = this._handleConnect.bind(this);
+    this._handleDisconnect = this._handleDisconnect.bind(this);
+    this._handleConnectError = this._handleConnectError.bind(this);
+    this._handleCollabError = this._handleCollabError.bind(this);
 
     this._init();
   }
 
+  _setStatus(status) {
+    this.status = status;
+    this.connected = status === "connected";
+    if (this.onStatusChange) {
+      this.onStatusChange(status);
+    }
+  }
+
+  _handleConnect() {
+    this._setStatus("connected");
+    socket.emit("joinDocumentCollab", { documentId: this.documentId });
+    socket.emit("docSyncResync", { documentId: this.documentId });
+  }
+
+  _handleDisconnect() {
+    this._setStatus("disconnected");
+  }
+
+  _handleConnectError(err) {
+    this._setStatus("unavailable");
+    if (this.onError) this.onError(err?.message || "Real-time connection unavailable");
+  }
+
+  _handleCollabError(payload) {
+    if (this.onError) this.onError(payload?.message || "Collaboration error");
+  }
+
   _init() {
     if (!socket.connected) {
+      this._setStatus("connecting");
       socket.connect();
+    } else {
+      this._setStatus("connected");
     }
 
     // Listen for events from backend
+    socket.on("connect", this._handleConnect);
+    socket.on("disconnect", this._handleDisconnect);
+    socket.on("connect_error", this._handleConnectError);
+    socket.on("collabError", this._handleCollabError);
     socket.on("docSyncInit", this._handleDocSyncInit);
     socket.on("docSyncUpdate", this._handleDocSyncUpdate);
     socket.on("docResetState", this._handleDocResetState);
@@ -61,7 +102,6 @@ export class CollabSocketProvider {
 
     // Join document collaboration room
     socket.emit("joinDocumentCollab", { documentId: this.documentId });
-    this.connected = true;
   }
 
   _handleDocSyncInit({ documentId, update, epoch, collaborators, currentUserColor }) {
@@ -185,6 +225,10 @@ export class CollabSocketProvider {
     socket.emit("leaveDocumentCollab", { documentId: this.documentId });
 
     // Detach socket listeners
+    socket.off("connect", this._handleConnect);
+    socket.off("disconnect", this._handleDisconnect);
+    socket.off("connect_error", this._handleConnectError);
+    socket.off("collabError", this._handleCollabError);
     socket.off("docSyncInit", this._handleDocSyncInit);
     socket.off("docSyncUpdate", this._handleDocSyncUpdate);
     socket.off("docResetState", this._handleDocResetState);

@@ -17,20 +17,63 @@ import { redisCoordinator } from "../utils/redisCoordinator.js";
 // }>
 export const activeDocRooms = new Map();
 
+const MAX_YJS_UPDATE_BYTES = 2 * 1024 * 1024; // 2 MB bounded CRDT payload
+const POD_ID = `${process.pid}_${Math.random().toString(36).slice(2, 8)}`;
+let sharedIoRef = null;
+
 // Global pub/sub sync listener for cross-pod document editing
 if (redisCoordinator && typeof redisCoordinator.on === "function") {
-  redisCoordinator.on("docSyncUpdate", ({ documentId, update, epoch, senderSocketId }) => {
+  redisCoordinator.on("docSyncUpdate", ({ documentId, update, epoch, senderSocketId, senderPodId }) => {
+    if (senderPodId && senderPodId === POD_ID) return;
     const room = activeDocRooms.get(documentId);
     if (!room) return;
+    if (epoch !== undefined && epoch !== null && epoch < (room.restoreEpoch || 1)) return;
     try {
       const updateBuffer = Buffer.from(update, "base64");
+      if (updateBuffer.byteLength > MAX_YJS_UPDATE_BYTES) return;
       Y.applyUpdate(room.doc, new Uint8Array(updateBuffer));
       room.dirty = true;
+      if (sharedIoRef) {
+        sharedIoRef.to(`doc_collab_${documentId}`).emit("docSyncUpdate", {
+          documentId,
+          update,
+          epoch: room.restoreEpoch || 1,
+          senderSocketId,
+        });
+      }
     } catch (e) {
       // Ignored
     }
   });
 }
+
+/**
+ * Revokes or updates an active collaborator's edit permissions across open rooms.
+ * Prevents stale cached permissions from allowing edits after access is revoked.
+ */
+export const revokeDocumentUserAccess = (documentId, userId, canEdit = false, hasReadAccess = false) => {
+  const room = activeDocRooms.get(documentId?.toString());
+  if (!room) return;
+  const targetUserId = userId?.toString();
+  for (const [socketId, collab] of room.collaborators.entries()) {
+    if (collab.userId === targetUserId) {
+      if (!hasReadAccess) {
+        room.connectedSockets.delete(socketId);
+        room.collaborators.delete(socketId);
+        if (sharedIoRef) {
+          const sock = sharedIoRef.sockets?.sockets?.get(socketId);
+          if (sock) {
+            sock.emit("collabError", { message: "Your access to this document has been revoked" });
+            sock.leave(`doc_collab_${documentId}`);
+          }
+        }
+      } else {
+        collab.canEdit = Boolean(canEdit);
+        collab.role = canEdit ? "editor" : "viewer";
+      }
+    }
+  }
+};
 
 // Color palette for collaborator cursors and avatars
 export const COLLAB_COLORS = [
@@ -65,7 +108,7 @@ export const getCollaboratorColor = (userIdStr) => {
  */
 export const persistDocumentState = async (documentId) => {
   const room = activeDocRooms.get(documentId);
-  if (!room || !room.dirty) return;
+  if (!room || !room.dirty) return true;
 
   try {
     const updateBytes = Y.encodeStateAsUpdate(room.doc);
@@ -75,8 +118,10 @@ export const persistDocumentState = async (documentId) => {
       yjsUpdate: yjsUpdateBase64,
     });
     room.dirty = false;
+    return true;
   } catch (err) {
     console.error(`Failed to persist document ${documentId} Yjs state:`, err);
+    return false;
   }
 };
 
@@ -86,6 +131,7 @@ export const persistDocumentState = async (documentId) => {
  * @param {import("socket.io").Socket} socket
  */
 export const initDocumentSockets = (io, socket) => {
+  sharedIoRef = io;
   // Join a document collaborative editing room with granular permissions check
   socket.on("joinDocumentCollab", async ({ documentId }) => {
     if (!documentId) return;
@@ -98,24 +144,19 @@ export const initDocumentSockets = (io, socket) => {
       }
 
       // Check granular document-level permission (Owner, Editor, Commenter, Viewer)
-      let perm = {
-        hasAccess: true,
-        role: "editor",
-        canRead: true,
-        canComment: true,
-        canEdit: true,
-        canManagePermissions: false,
-        canDelete: false,
-      };
+      if (!socket.user) {
+        socket.emit("collabError", {
+          message: "Unauthorized: Authentication is required for document collaboration",
+        });
+        return;
+      }
 
-      if (socket.user) {
-        perm = await resolveDocumentAccess(doc, socket.user._id);
-        if (!perm.canRead) {
-          socket.emit("collabError", {
-            message: "Unauthorized: You do not have permission to access this document",
-          });
-          return;
-        }
+      const perm = await resolveDocumentAccess(doc, socket.user._id);
+      if (!perm.canRead) {
+        socket.emit("collabError", {
+          message: "Unauthorized: You do not have permission to access this document",
+        });
+        return;
       }
 
       const roomKey = `doc_collab_${documentId}`;
@@ -223,6 +264,12 @@ export const initDocumentSockets = (io, socket) => {
 
     try {
       const updateBuffer = typeof update === "string" ? Buffer.from(update, "base64") : Buffer.from(update);
+      if (updateBuffer.byteLength > MAX_YJS_UPDATE_BYTES) {
+        socket.emit("collabError", {
+          message: "CRDT update exceeds maximum allowed payload size",
+        });
+        return;
+      }
       const updateArray = new Uint8Array(updateBuffer);
 
       // Apply CRDT update conflict-free
@@ -244,6 +291,7 @@ export const initDocumentSockets = (io, socket) => {
           update: typeof update === "string" ? update : updateBuffer.toString("base64"),
           epoch: currentRoomEpoch,
           senderSocketId: socket.id,
+          senderPodId: POD_ID,
         }).catch(() => {});
       }
 
@@ -310,14 +358,16 @@ export const initDocumentSockets = (io, socket) => {
         remainingCollaborators: Array.from(room.collaborators.values()),
       });
 
-      // If room is now empty, immediately persist and clean up memory
+      // If room is now empty, persist and only clean up memory when persistence succeeds
       if (room.connectedSockets.size === 0) {
         if (room.debounceTimer) {
           clearTimeout(room.debounceTimer);
           room.debounceTimer = null;
         }
-        persistDocumentState(documentId).finally(() => {
-          activeDocRooms.delete(documentId);
+        persistDocumentState(documentId).then((persisted) => {
+          if (persisted && room.connectedSockets.size === 0 && !room.dirty) {
+            activeDocRooms.delete(documentId);
+          }
         });
       }
     }

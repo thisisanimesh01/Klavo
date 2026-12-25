@@ -29,6 +29,7 @@ export const createTask = async (req, res) => {
       customFields,
       checklist,
       estimatedHours,
+      storyPoints,
       templateId,
     } = req.body;
 

@@ -3,6 +3,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createApp } from "../../backend/src/app.js";
+import { attachSocketIO } from "../../backend/src/socketServer.js";
 import { connectDB } from "../../backend/src/config/db.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -31,6 +32,9 @@ export async function startUnifiedTestServer() {
   const backendApp = createApp();
 
   const server = http.createServer((req, res) => {
+    // Let Socket.IO handle its own transport paths
+    if (req.url.startsWith("/socket.io/")) return;
+
     // If request is directed to backend API, route into Express backend app
     if (req.url.startsWith("/api/")) {
       return backendApp.handle(req, res);
@@ -59,6 +63,8 @@ export async function startUnifiedTestServer() {
     }
   });
 
+  const io = attachSocketIO(server, backendApp);
+
   await new Promise((resolve) => {
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -68,8 +74,12 @@ export async function startUnifiedTestServer() {
 
   return {
     server,
+    io,
     baseUrl,
     port,
-    close: () => new Promise((resolve) => server.close(resolve)),
+    close: async () => {
+      io.close();
+      await new Promise((resolve) => server.close(resolve));
+    },
   };
 }
