@@ -4,6 +4,7 @@ import { Team } from "../models/Team.js";
 import { User } from "../models/User.js";
 import { auditService } from "../services/auditService.js";
 import { checkTeamAccess, WORKSPACE_ROLES, resolveWorkspaceRole } from "../utils/authHelpers.js";
+import { revokeWorkspaceUserAccess } from "../sockets/documents.js";
 import { storageService, isSafeSvg } from "../services/storageService.js";
 
 /**
@@ -518,6 +519,7 @@ export const removeMemberFromTeam = async (req, res) => {
     }
 
     await team.save();
+    await revokeWorkspaceUserAccess(teamId, memberId);
 
     await auditService.recordEvent({
       workspaceId: team._id,

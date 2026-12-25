@@ -100,10 +100,20 @@ describe("INT-01: Integrations, Webhooks & Developer Ecosystem Architecture", ()
         ],
       };
 
+      const secret = "test-github-webhook-secret";
+      const signature =
+        "sha256=" +
+        (await import("node:crypto"))
+          .createHmac("sha256", secret)
+          .update(JSON.stringify(pushPayload))
+          .digest("hex");
+
       const activities = await integrationService.processGitHubWebhook({
         workspaceId: fakeWorkspaceId,
         event: "push",
         payload: pushPayload,
+        signature,
+        secret,
       });
 
       assert.equal(activities.length, 1);
@@ -126,10 +136,20 @@ describe("INT-01: Integrations, Webhooks & Developer Ecosystem Architecture", ()
         },
       };
 
+      const secret = "test-github-webhook-secret";
+      const signature =
+        "sha256=" +
+        (await import("node:crypto"))
+          .createHmac("sha256", secret)
+          .update(JSON.stringify(prPayload))
+          .digest("hex");
+
       const activities = await integrationService.processGitHubWebhook({
         workspaceId: fakeWorkspaceId,
         event: "pull_request",
         payload: prPayload,
+        signature,
+        secret,
       });
 
       assert.equal(activities.length, 1);

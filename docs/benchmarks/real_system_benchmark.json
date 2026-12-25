@@ -1,0 +1,193 @@
+{
+  "generatedAt": "2026-12-25T04:58:37.016Z",
+  "gitSha": "bff2fed",
+  "environment": {
+    "nodeVersion": "v20.20.2",
+    "platform": "linux",
+    "arch": "arm64",
+    "cpus": 8,
+    "totalMemMb": 3916,
+    "topology": "Local Docker (Node.js + Express + Socket.IO + MongoDB 7)"
+  },
+  "memoryMb": {
+    "rss": 194.02,
+    "heapUsed": 67.88,
+    "heapTotal": 104.59
+  },
+  "endpoints": {
+    "listProjects": [
+      {
+        "concurrency": 1,
+        "requests": 50,
+        "errors": 0,
+        "errorRate": 0,
+        "throughputRps": 107.66,
+        "p50Ms": 7.1,
+        "p95Ms": 13.47,
+        "p99Ms": 101.64
+      },
+      {
+        "concurrency": 10,
+        "requests": 50,
+        "errors": 0,
+        "errorRate": 0,
+        "throughputRps": 264.25,
+        "p50Ms": 35.15,
+        "p95Ms": 53.18,
+        "p99Ms": 67.48
+      },
+      {
+        "concurrency": 25,
+        "requests": 100,
+        "errors": 0,
+        "errorRate": 0,
+        "throughputRps": 272.34,
+        "p50Ms": 78.44,
+        "p95Ms": 213.66,
+        "p99Ms": 267.74
+      },
+      {
+        "concurrency": 50,
+        "requests": 200,
+        "errors": 0,
+        "errorRate": 0,
+        "throughputRps": 312.48,
+        "p50Ms": 112.1,
+        "p95Ms": 492.83,
+        "p99Ms": 517.97
+      }
+    ],
+    "createTask": [
+      {
+        "concurrency": 1,
+        "requests": 40,
+        "errors": 0,
+        "errorRate": 0,
+        "throughputRps": 114.98,
+        "p50Ms": 7.71,
+        "p95Ms": 14.59,
+        "p99Ms": 20.18
+      },
+      {
+        "concurrency": 10,
+        "requests": 40,
+        "errors": 0,
+        "errorRate": 0,
+        "throughputRps": 166.38,
+        "p50Ms": 53.44,
+        "p95Ms": 77.23,
+        "p99Ms": 80.02
+      },
+      {
+        "concurrency": 25,
+        "requests": 75,
+        "errors": 0,
+        "errorRate": 0,
+        "throughputRps": 189.48,
+        "p50Ms": 119.31,
+        "p95Ms": 155.53,
+        "p99Ms": 177.68
+      },
+      {
+        "concurrency": 50,
+        "requests": 150,
+        "errors": 0,
+        "errorRate": 0,
+        "throughputRps": 197.23,
+        "p50Ms": 245.51,
+        "p95Ms": 319.76,
+        "p99Ms": 368.7
+      }
+    ],
+    "getProjectTasks": [
+      {
+        "concurrency": 1,
+        "requests": 50,
+        "errors": 0,
+        "errorRate": 0,
+        "throughputRps": 47.19,
+        "p50Ms": 18.91,
+        "p95Ms": 33.22,
+        "p99Ms": 50.99
+      },
+      {
+        "concurrency": 10,
+        "requests": 50,
+        "errors": 0,
+        "errorRate": 0,
+        "throughputRps": 56.39,
+        "p50Ms": 173.59,
+        "p95Ms": 206.46,
+        "p99Ms": 211.07
+      },
+      {
+        "concurrency": 25,
+        "requests": 100,
+        "errors": 0,
+        "errorRate": 0,
+        "throughputRps": 58.26,
+        "p50Ms": 382,
+        "p95Ms": 814.57,
+        "p99Ms": 834.02
+      },
+      {
+        "concurrency": 50,
+        "requests": 200,
+        "errors": 0,
+        "errorRate": 0,
+        "throughputRps": 51.48,
+        "p50Ms": 913.81,
+        "p95Ms": 1438.91,
+        "p99Ms": 1639.89
+      }
+    ],
+    "getProjectTasksPaginated": [
+      {
+        "concurrency": 1,
+        "requests": 50,
+        "errors": 0,
+        "errorRate": 0,
+        "throughputRps": 116.03,
+        "p50Ms": 7.81,
+        "p95Ms": 14.3,
+        "p99Ms": 18.07
+      },
+      {
+        "concurrency": 10,
+        "requests": 50,
+        "errors": 0,
+        "errorRate": 0,
+        "throughputRps": 163.01,
+        "p50Ms": 52.63,
+        "p95Ms": 102.9,
+        "p99Ms": 141.15
+      },
+      {
+        "concurrency": 25,
+        "requests": 100,
+        "errors": 0,
+        "errorRate": 0,
+        "throughputRps": 168.81,
+        "p50Ms": 141.75,
+        "p95Ms": 182.99,
+        "p99Ms": 190.83
+      },
+      {
+        "concurrency": 50,
+        "requests": 200,
+        "errors": 0,
+        "errorRate": 0,
+        "throughputRps": 114.59,
+        "p50Ms": 412.97,
+        "p95Ms": 717.76,
+        "p99Ms": 1008.1
+      }
+    ]
+  },
+  "crdtPropagation": {
+    "samples": 30,
+    "p50Ms": 0.68,
+    "p95Ms": 1.09,
+    "p99Ms": 4.35
+  }
+}

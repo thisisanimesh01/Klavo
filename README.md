@@ -151,10 +151,39 @@ npx playwright test
 node scripts/scan_secrets.js
 ```
 
+## Reproducible Local Demo (Docker)
+
+```bash
+docker compose up -d
+# Optional synthetic demo dataset (never run against production):
+docker compose exec backend node scripts/seedDemo.mjs
+```
+
+- `VITE_SOCKET_URL` can be configured independently from `VITE_BACKEND_URL` for deployments separating stateless REST (Vercel) from stateful Socket.IO/Yjs workers.
+
+## Verified Benchmarks (Local Docker, MongoDB 7, Node 20)
+
+- `GET /api/projects`: up to `312.48 req/s` (`p50: 7.10 ms` at c=1, `112.10 ms` at c=50, `0%` errors)
+- `POST /api/tasks`: up to `197.23 req/s` (`p50: 7.71 ms` at c=1, `245.51 ms` at c=50, `0%` errors)
+- `GET /api/tasks/project/:id` (305 tasks, optimized `.lean()` + `Map`): `47.19–58.26 req/s` (`p50: 18.91 ms` at c=1); paginated (`?page=1&limit=50`): `114.59–168.81 req/s` (`p50: 7.81 ms` at c=1)
+- Socket.IO + Yjs CRDT propagation: `p50: 0.68 ms`, `p95: 1.09 ms`, `p99: 4.35 ms`
+- See [Performance Testing](docs/PERFORMANCE_TESTING.md) and [raw JSON](docs/benchmarks/real_system_benchmark.json).
+
+## Known Limitations
+
+- **Public Vercel Deployment**: Vercel hosts the stateless REST API only; no publicly hosted persistent WebSocket endpoint (`VITE_SOCKET_URL`) is currently provisioned, so real-time Socket.IO/Yjs collaboration is verified in local/Docker persistent mode only.
+- **Enterprise SAML 2.0 / OIDC SSO**: Intentionally disabled (fail-closed) until XML-DSig X.509 / JWKS cryptographic verification is integrated.
+- **Frontend Coverage Scope**: The 179 frontend unit tests measure JS state/utility modules; React JSX components are verified through `vite build` and Playwright E2E tests.
+
 ## Documentation
 
-Full architectural guides and specifications:
-- [Vercel Serverless Deployment Guide](docs/VERCEL_DEPLOYMENT.md)
+Full architectural guides, audits, and placement documentation:
+- [Placement Readiness & 30+ Interview Q&As](docs/PLACEMENT_READINESS.md)
+- [Final Placement Audit](docs/KLAVO_PLACEMENT_FINAL_AUDIT.md)
+- [Security Audit](docs/SECURITY_AUDIT.md)
+- [Testing Strategy](docs/TESTING.md)
+- [Performance Testing](docs/PERFORMANCE_TESTING.md)
+- [Vercel & Real-Time Deployment Guide](docs/VERCEL_DEPLOYMENT.md)
 - [Enterprise Architecture](docs/ENTERPRISE_ARCHITECTURE.md)
 - [Real-Time Collaboration](docs/COLLABORATION.md)
 - [Automation Engine](docs/AUTOMATION_ARCHITECTURE.md)

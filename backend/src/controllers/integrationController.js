@@ -4,7 +4,7 @@ import Integration from "../models/Integration.js";
 import WebhookSubscription from "../models/WebhookSubscription.js";
 import WebhookDeliveryLog from "../models/WebhookDeliveryLog.js";
 import IntegrationActivity from "../models/IntegrationActivity.js";
-import { checkTeamAccess, resolveWorkspaceRole } from "../utils/authHelpers.js";
+import { checkTeamAccess, checkProjectAccess, resolveWorkspaceRole } from "../utils/authHelpers.js";
 import { encryptSecret, decryptSecret, verifyWebhookSignature, redactSensitiveData } from "../utils/cryptoHelpers.js";
 import { integrationService } from "../services/integrationService.js";
 import { logger } from "../utils/logger.js";
@@ -400,6 +400,13 @@ export const handleInboundGitHubWebhook = async (req, res) => {
 export const listIntegrationActivities = async (req, res) => {
   try {
     const { projectId } = req.params;
+    const { hasAccess, project } = await checkProjectAccess(projectId, req.user._id);
+    if (!project) {
+      return res.status(404).json({ message: "Project not found" });
+    }
+    if (!hasAccess) {
+      return res.status(403).json({ message: "Forbidden: You are not authorized to view integration activities for this project" });
+    }
     const activities = await IntegrationActivity.find({ projectId }).sort({ createdAt: -1 }).limit(30);
     res.json(activities);
   } catch (err) {

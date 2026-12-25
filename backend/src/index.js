@@ -140,7 +140,11 @@ await connectDB();
 // Connect to Redis coordinator if configured
 if (env.REDIS_URL) {
   try {
-    await redisCoordinator.connect();
+    const connected = await redisCoordinator.connect();
+    if (connected) {
+      await redisCoordinator.subscribe("docSyncUpdate");
+      await redisCoordinator.subscribe("docAccessRevoked");
+    }
   } catch (redisErr) {
     logger.warn("Redis coordinator initialization failed; running in single-instance mode", {
       error: redisErr.message,

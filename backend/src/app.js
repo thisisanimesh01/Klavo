@@ -70,8 +70,29 @@ export const createApp = (options = {}) => {
     })
   );
 
-  app.use(express.json());
+  app.use(express.json({ limit: "1mb" }));
   app.use(cookieParser());
+
+  // Strip MongoDB query operator keys ($...) and prototype pollution keys from incoming payloads
+  const sanitizeValue = (val) => {
+    if (Array.isArray(val)) return val.map(sanitizeValue);
+    if (val && typeof val === "object") {
+      const clean = {};
+      for (const [k, v] of Object.entries(val)) {
+        if (k.startsWith("$") || k === "__proto__" || k === "constructor" || k === "prototype") {
+          continue;
+        }
+        clean[k] = sanitizeValue(v);
+      }
+      return clean;
+    }
+    return val;
+  };
+  app.use((req, _res, next) => {
+    if (req.body && typeof req.body === "object") req.body = sanitizeValue(req.body);
+    if (req.query && typeof req.query === "object") req.query = sanitizeValue(req.query);
+    next();
+  });
 
   // Metrics telemetry and request logging (REL-07)
   app.use(metricsMiddleware);

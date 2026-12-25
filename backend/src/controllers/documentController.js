@@ -4,6 +4,7 @@ import { User } from "../models/User.js";
 import { Team } from "../models/Team.js";
 import { checkProjectAccess } from "../utils/authHelpers.js";
 import { resolveDocumentAccess, DOCUMENT_ROLES } from "../utils/documentPermissions.js";
+import { refreshDocumentCollaboratorAccess } from "../sockets/documents.js";
 import { createDocumentVersionSnapshot } from "../utils/versionHelpers.js";
 import { logActivity } from "./activityController.js";
 import {
@@ -396,6 +397,7 @@ export const shareDocument = async (req, res) => {
     }
 
     await doc.save();
+    await refreshDocumentCollaboratorAccess(doc._id, userId || null);
     await doc.populate("createdBy", "name email avatar");
     await doc.populate("lastUpdatedBy", "name email avatar");
     await doc.populate("shares.userId", "name email avatar");
@@ -452,6 +454,7 @@ export const revokeDocumentShare = async (req, res) => {
 
     doc.shares = doc.shares.filter((s) => s.userId.toString() !== targetUserId.toString());
     await doc.save();
+    await refreshDocumentCollaboratorAccess(doc._id, targetUserId);
 
     await doc.populate("createdBy", "name email avatar");
     await doc.populate("lastUpdatedBy", "name email avatar");
@@ -528,6 +531,7 @@ export const transferDocumentOwnership = async (req, res) => {
     }
 
     await doc.save();
+    await refreshDocumentCollaboratorAccess(doc._id, null);
     await doc.populate("createdBy", "name email avatar");
     await doc.populate("lastUpdatedBy", "name email avatar");
     await doc.populate("shares.userId", "name email avatar");

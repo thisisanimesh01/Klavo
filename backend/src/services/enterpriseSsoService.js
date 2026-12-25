@@ -44,117 +44,41 @@ export class EnterpriseSsoService {
 
   /**
    * Parses and validates SAML 2.0 base64 response against configured organization policies.
+   * Fail-closed: Klavo does not bundle an XML-DSig X.509 signature, issuer, audience,
+   * and replay assertion verifier, so unverified SAML assertions are rejected.
    */
   async processSamlResponse({ samlResponseBase64, organizationSlug }) {
     if (!samlResponseBase64) {
       throw new Error("Missing SAMLResponse parameter");
     }
-
-    const xml = Buffer.from(samlResponseBase64, "base64").toString("utf-8");
-
-    // Extract NameID / Email
-    const emailMatch = xml.match(/<saml:NameID[^>]*>([^<]+)<\/saml:NameID>/) ||
-                       xml.match(/<saml:Attribute Name="email">\s*<saml:AttributeValue>([^<]+)<\/saml:AttributeValue>/);
-    const nameMatch = xml.match(/<saml:Attribute Name="displayName">\s*<saml:AttributeValue>([^<]+)<\/saml:AttributeValue>/);
-
-    if (!emailMatch || !emailMatch[1]) {
-      throw new Error("Invalid SAML assertion: NameID / email attribute missing");
+    if (!organizationSlug) {
+      throw new Error("Missing organizationSlug parameter");
     }
 
-    const email = emailMatch[1].trim().toLowerCase();
-    const displayName = nameMatch ? nameMatch[1].trim() : email.split("@")[0];
-
-    // Verify organization exists and SSO is enabled
-    const organization = await Organization.findOne({ slug: organizationSlug, isActive: true });
-    if (!organization) {
-      throw new Error(`Organization "${organizationSlug}" not found or inactive`);
-    }
-
-    if (!organization.ssoConfig?.enabled) {
-      throw new Error(`SSO is not enabled for organization "${organizationSlug}"`);
-    }
-
-    // Verify email domain policy
-    if (organization.policies?.enforceDomainCheck && organization.policies?.allowedEmailDomains?.length > 0) {
-      const emailDomain = `@${email.split("@")[1]}`;
-      const allowed = organization.policies.allowedEmailDomains.some(
-        (dom) => dom.toLowerCase() === emailDomain.toLowerCase()
-      );
-      if (!allowed) {
-        throw new Error(`Email domain "${emailDomain}" is not permitted under organization policy`);
-      }
-    }
-
-    // Find or provision user
-    let user = await User.findOne({ email });
-    if (!user) {
-      user = await User.create({
-        name: displayName,
-        email,
-        ssoUser: true,
-        password: undefined,
-      });
-    }
-
-    const token = generateToken(user._id);
-
-    return {
-      user: {
-        _id: user._id,
-        email: user.email,
-        name: user.name,
-      },
-      organization: {
-        _id: organization._id,
-        slug: organization.slug,
-        name: organization.name,
-      },
-      token,
-    };
+    throw new Error(
+      "SAML 2.0 SSO login is disabled: cryptographic XML-DSig signature, issuer, audience, and replay verification is required"
+    );
   }
 
   /**
    * Validates OIDC JWT ID token assertion.
+   * Fail-closed: rejects malformed tokens and unverified OIDC assertions lacking JWKS signature verification.
    */
   async processOidcToken({ idToken, organizationSlug }) {
     if (!idToken) throw new Error("Missing OIDC idToken");
 
-    // Standard unverified header/payload extraction for assertion inspection
     const parts = idToken.split(".");
     if (parts.length !== 3) {
       throw new Error("Malformed OIDC JWT token");
     }
 
-    const payload = JSON.parse(Buffer.from(parts[1], "base64").toString("utf-8"));
-    const email = (payload.email || payload.sub)?.toLowerCase();
-    const name = payload.name || email?.split("@")[0] || "SSO User";
-
-    if (!email) throw new Error("OIDC token missing email claim");
-
-    const organization = await Organization.findOne({ slug: organizationSlug, isActive: true });
-    if (!organization || !organization.ssoConfig?.enabled) {
-      throw new Error(`SSO not configured or enabled for organization "${organizationSlug}"`);
+    if (!organizationSlug) {
+      throw new Error("Missing organizationSlug parameter");
     }
 
-    let user = await User.findOne({ email });
-    if (!user) {
-      user = await User.create({
-        name,
-        email,
-        ssoUser: true,
-        password: undefined,
-      });
-    }
-
-    const token = generateToken(user._id);
-    return {
-      user: {
-        _id: user._id,
-        email: user.email,
-        name: user.name,
-      },
-      token,
-    };
+    throw new Error(
+      "OIDC SSO login is disabled: cryptographic JWKS signature, issuer, audience, and replay verification is required"
+    );
   }
 }
 

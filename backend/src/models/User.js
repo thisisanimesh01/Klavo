@@ -46,6 +46,12 @@ const userSchema = new mongoose.Schema(
       default: false,
     },
 
+    googleId: {
+      type: String,
+      sparse: true,
+      default: null,
+    },
+
     // Persistent Onboarding State (UX-08)
     onboarding: {
       completed: {

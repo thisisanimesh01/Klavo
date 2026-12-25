@@ -1,101 +1,36 @@
-# Real-Time Collaboration & Presence Architecture (COLLAB-01)
+# Klavo Real-Time Collaboration & CRDT Architecture
 
-## Overview
-
-Klavo implements a real-time collaboration layer providing:
-1. **User Presence & Awareness**: Live online/offline member rosters across teams, projects, and active tasks.
-2. **Conflict-Free Document Editing**: CRDT synchronization backed by Yjs with multi-cursor rendering, selection tracking, and authoritative version rollback epoch fences.
-3. **Task Collaboration Rooms**: Live task viewer indicators, instant comment synchronization, emoji reactions, and mention notifications.
-4. **Live Activity Feeds**: Event-driven project audit trail broadcasts without client polling.
-5. **Tenancy & Authorization Guards**: Strict RBAC validation on all socket subscriptions preventing cross-tenant data leaks and unauthorized room snooping.
-
----
-
-## 1. Socket Architecture & Room Tenancy
-
-All real-time communication is coordinated through a modular Socket.IO server (`backend/src/index.js` and `backend/src/sockets/*`):
-
-| Scope | Room Identifier | Security Guard | Event Broadcasts |
-| :--- | :--- | :--- | :--- |
-| **User Notifications** | `user_${userId}` | Authenticated user matches target ID | `notificationCreated`, `preferenceUpdated` |
-| **Team Scope** | `team_${teamId}` | `checkTeamAccess(teamId, user._id)` | `projectCreated`, `teamMemberAdded` |
-| **Project Scope** | `project_${projectId}` | `checkProjectAccess(projectId, user._id)` | `taskUpdated`, `commentAdded`, `activityCreated`, `wiki*` |
-| **Task Scope** | `task_${taskId}` | `checkTaskAccess(taskId, user._id)` | `task:viewersUpdated` |
-| **Document Scope** | `doc_collab_${docId}` | `resolveDocumentAccess(doc, user._id)` | `docSyncUpdate`, `collabCursorMoved`, `collabUserJoined`, `collabUserLeft` |
-| **Global Presence** | `team_*` / `project_*` / `task_*` | Respective RBAC checks | `presence:sync`, `presence:userJoined`, `presence:userLeft` |
-
----
-
-## 2. Real-Time Presence Lifecycle
-
-The presence module (`backend/src/sockets/presence.js`) maintains an in-memory presence registry indexed by scope:
+## 1. Overview
+Klavo combines **Socket.IO** for authenticated room signaling, **Yjs CRDT** (`yjs` + `y-protocols`) for conflict-free rich-text document merging, **MongoDB** for durable state snapshots (`yjsUpdate` base64), and **Redis Pub/Sub** (`RedisCoordinator`) for multi-instance synchronization.
 
 ```mermaid
 sequenceDiagram
-    participant C as Collaborator (Client)
-    participant S as Server (Socket.IO)
-    participant R as Other Room Members
+    participant C1 as Client A (Y.Doc)
+    participant S1 as Backend Instance 1
+    participant R as Redis Pub/Sub
+    participant S2 as Backend Instance 2
+    participant C2 as Client B (Y.Doc)
+    participant M as MongoDB
 
-    C->>S: presence:join { scopeType, scopeId }
-    S->>S: RBAC verification (team / project / task)
-    alt Access Granted
-        S->>C: presence:sync { scopeKey, members: [...] }
-        S->>R: presence:userJoined { scopeKey, member }
-        loop Periodic Heartbeat
-            C->>S: presence:heartbeat { scopeType, scopeId }
-        end
-        C->>S: presence:leave / disconnect
-        S->>R: presence:userLeft { scopeKey, socketId, userId, remainingMembers }
-    else Unauthorized
-        S->>C: presence:error { message: "Unauthorized..." }
-    end
+    C1->>S1: joinDocumentCollab (JWT + Doc ACL)
+    S1->>M: Load Document.yjsUpdate
+    S1-->>C1: docSyncInit (state, restoreEpoch, role)
+    C1->>S1: docSyncUpdate (CRDT delta, epoch)
+    S1->>S1: Verify canEdit, epoch >= restoreEpoch, <= 2MB
+    S1->>R: PUBLISH klavo:channel:docSyncUpdate
+    R-->>S2: message (docSyncUpdate)
+    S2-->>C2: docSyncUpdate (broadcast to room)
+    S1->>M: Debounced persistDocumentState()
 ```
 
-### Event Contracts
-- `presence:join` (`{ scopeType: "team"|"project"|"task", scopeId: string }`): Authenticated request to join a presence channel.
-- `presence:sync` (`{ scopeKey, scopeType, scopeId, members: Array<Collaborator> }`): Authoritative snapshot returned on entry.
-- `presence:userJoined` (`{ scopeKey, scopeType, scopeId, member: Collaborator }`): Notification emitted to other room peers.
-- `presence:userLeft` (`{ scopeKey, socketId, userId, remainingMembers: Array<Collaborator> }`): Dispatched when a client explicitly leaves or disconnects.
-- `presence:heartbeat` (`{ scopeType, scopeId }`): Heartbeat ping resetting the collaborator's `lastSeen` timestamp.
+## 2. Correctness & Durability Guarantees
+- **Socket Authentication**: `attachSocketIO` in `backend/src/socketServer.js` enforces JWT verification on every Socket.IO handshake and is shared identically by production (`src/index.js`) and E2E tests (`e2e/fixtures/testEnvironment.js`).
+- **Room & Document ACL**: `joinTeam`, `joinProject`, and `joinDocumentCollab` verify membership/document permissions before joining rooms.
+- **Stale Snapshot Protection (`restoreEpoch`)**: Restoring a document version increments `room.restoreEpoch` and emits `docResetState`. Any in-flight `docSyncUpdate` with `epoch < room.restoreEpoch` is rejected and triggers `docSyncInit` resync.
+- **Immediate Permission Revocation**: `revokeDocumentUserAccess` downgrades or evicts active collaborators in `activeDocRooms` without waiting for disconnect.
+- **Safe Room Teardown**: Empty rooms only evict in-memory `Y.Doc` state after `persistDocumentState` confirms MongoDB persistence succeeded (`!room.dirty`).
+- **Bounded Payloads**: `docSyncUpdate` rejects CRDT updates exceeding `2 MB`.
 
----
-
-## 3. Document Collaboration & Yjs CRDT Synchronization
-
-Document collaboration uses Yjs (`backend/src/sockets/documents.js`), an operational-transformation-free CRDT:
-
-1. **State Initialization (`joinDocumentCollab`)**:
-   - The server verifies document-level permissions (`resolveDocumentAccess`).
-   - If granted, the server sends `docSyncInit` containing the base64-encoded Yjs binary update, the active collaborator list, the user's cursor color, and the authoritative `restoreEpoch`.
-2. **Incremental Synchronizations (`docSyncUpdate`)**:
-   - Client sends incremental delta updates over Socket.IO.
-   - Server applies updates using `Y.applyUpdate(room.doc, binary)` and broadcasts to room peers via `socket.to(roomKey).emit("docSyncUpdate", ...)`.
-   - In multi-instance deployments, changes are cross-published via Redis pub/sub.
-3. **Epoch Protection Gate**:
-   - When a document version is restored from history, the server increments `restoreEpoch` and broadcasts `docResetState`.
-   - Stale in-flight updates generated before the restore are rejected by the epoch gate, preventing resurrection of rolled-back state.
-4. **Reconnect & State Recovery (`docSyncResync`)**:
-   - Reconnecting clients emit `docSyncResync` to immediately receive a clean snapshot without requiring a full browser page refresh.
-
----
-
-## 4. Task Viewing & Live Collaboration
-
-Task modal and detail views utilize `initTaskSockets`:
-- `task:join` / `task:leave`: Clients announce when viewing or editing a specific task.
-- `task:viewersUpdated`: Real-time list of active viewers for the task avatar stack.
-- Real-time comments (`commentAdded`) and reactions (`reactionAdded`) are delivered instantaneously to open modal sessions.
-
----
-
-## 5. Security & Isolation Controls
-
-1. **IDOR & Data Boundary Enforcement**:
-   - Every socket room join operation verifies database permissions via `checkTeamAccess`, `checkProjectAccess`, or `checkTaskAccess`.
-   - Sockets missing a valid JWT or lacking explicit permissions receive error events and are denied entry.
-2. **Memory Leak Mitigation**:
-   - Disconnecting sockets trigger recursive cleanup in `cleanupSocketPresence`, `cleanupSocketTaskRooms`, and `handleLeaveDocRoom`.
-   - Empty rooms are automatically flushed to MongoDB and deleted from memory.
-3. **No Unencrypted Secrets**:
-   - Sockets communicate over TLS in production (`wss://`).
-   - Handshake authentication uses JWTs verified with server-side secrets.
+## 3. Redis Multi-Instance Coordination
+- `backend/src/utils/redisCoordinator.js` uses binary/UTF-8 safe `Buffer` RESP framing, a dedicated `subSocket` for `SUBSCRIBE`, atomic `SET NX PX` + Lua `EVAL` token-checked `releaseLock`, and sliding-window ZSET rate limiting with unique per-request members.
+- Single-instance mode operates in-memory when `REDIS_URL` is unset; multi-instance mode requires `REDIS_URL` pointing to Redis.

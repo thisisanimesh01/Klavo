@@ -10,6 +10,15 @@ jobs:
   backend-tests:
     name: Backend Test Suite
     runs-on: ubuntu-latest
+    services:
+      mongodb:
+        image: mongo:7
+        ports:
+          - 27017:27017
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -26,12 +35,14 @@ jobs:
           cd backend
           npm ci
 
-      - name: Run backend tests
+      - name: Run backend tests with real MongoDB & Redis and coverage
         env:
+          KLAVO_RUN_REAL_INFRA: "true"
           MONGO_URI: mongodb://localhost:27017/test_klavo
-          JWT_SECRET: test_jwt_secret_key_ci
+          REDIS_URL: redis://localhost:6379
+          JWT_SECRET: test_jwt_secret_key_ci_32_characters_minimum
         run: |
-          node --test backend/tests/*.test.js
+          node --experimental-test-coverage --test backend/tests/*.test.js
 
       - name: Run automated secret leak regression scan
         run: |

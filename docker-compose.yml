@@ -1,42 +1,60 @@
-version: "3.8"
-
 services:
-  app:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: klavo-app
-    restart: unless-stopped
-    ports:
-      - "5050:5050"
-    environment:
-      - NODE_ENV=production
-      - PORT=5050
-      - MONGO_URI=mongodb://mongo:27017/klavo
-      - JWT_SECRET=change_me_to_at_least_32_characters_long_hex_key
-      - FRONTEND_URL=https://app.yourdomain.com
-      - STORAGE_PROVIDER=local
-      - UPLOADS_DIR=uploads
-      - TRUST_PROXY=true
-      - COOKIE_SECURE=true
-    volumes:
-      - klavo-uploads:/app/backend/uploads
-    depends_on:
-      mongo:
-        condition: service_healthy
-
   mongo:
-    image: mongo:7.0
-    container_name: klavo-mongo
-    restart: unless-stopped
+    image: mongo:7
+    ports:
+      - "27017:27017"
     volumes:
-      - klavo-db-data:/data/db
+      - klavo_mongo_data:/data/db
     healthcheck:
       test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
       interval: 10s
       timeout: 5s
       retries: 5
 
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    image: node:20-bookworm-slim
+    working_dir: /app/backend
+    volumes:
+      - .:/app
+    ports:
+      - "5050:5050"
+    environment:
+      NODE_ENV: development
+      PORT: 5050
+      MONGO_URI: mongodb://mongo:27017/klavo_local
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: local_dev_only_jwt_secret_change_me
+      FRONTEND_URL: http://localhost:5173
+    command: ["npm", "run", "dev"]
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  frontend:
+    image: node:20-bookworm-slim
+    working_dir: /app/frontend
+    volumes:
+      - .:/app
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_BACKEND_URL: http://localhost:5050
+      VITE_SOCKET_URL: http://localhost:5050
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
+    depends_on:
+      - backend
+
 volumes:
-  klavo-db-data:
-  klavo-uploads:
+  klavo_mongo_data:
