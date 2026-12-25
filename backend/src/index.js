@@ -143,6 +143,7 @@ if (env.REDIS_URL) {
     const connected = await redisCoordinator.connect();
     if (connected) {
       await redisCoordinator.subscribe("docSyncUpdate");
+      await redisCoordinator.subscribe("docAccessRevoked");
     }
   } catch (redisErr) {
     logger.warn("Redis coordinator initialization failed; running in single-instance mode", {

@@ -4,39 +4,111 @@ import { enterpriseSsoService } from "../src/services/enterpriseSsoService.js";
 import { integrationService } from "../src/services/integrationService.js";
 import { googleAuthController } from "../src/controllers/googleAuthController.js";
 
-test("SEC-01: Google Auth rejects spoofed client profile without valid Google token", async () => {
+function createMockRes() {
+  let statusCode = 200;
+  let body = null;
+  const res = {
+    status(code) {
+      statusCode = code;
+      return this;
+    },
+    json(payload) {
+      body = payload;
+      return this;
+    },
+    cookie() {
+      return this;
+    },
+  };
+  return { res, getResult: () => ({ statusCode, body }) };
+}
+
+test("SEC-01: Google Auth fails closed when unconfigured and rejects spoofed/mismatched tokens", async () => {
+  const prevClientId = process.env.GOOGLE_CLIENT_ID;
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => ({
-    ok: false,
-    status: 401,
-    json: async () => ({ error: "invalid_token" }),
-  });
 
   try {
-    let statusCode = 200;
-    let body = null;
-    const req = {
-      body: {
-        credential: "forged-token",
-        profile: { email: "victim@example.com", name: "Attacker" },
-      },
-    };
-    const res = {
-      status(code) {
-        statusCode = code;
-        return this;
-      },
-      json(payload) {
-        body = payload;
-        return this;
-      },
-    };
+    // 1. Unconfigured GOOGLE_CLIENT_ID must fail closed (503)
+    delete process.env.GOOGLE_CLIENT_ID;
+    {
+      const { res, getResult } = createMockRes();
+      await googleAuthController(
+        { body: { credential: "any-token", profile: { email: "victim@example.com" } } },
+        res
+      );
+      const { statusCode, body } = getResult();
+      assert.equal(statusCode, 503);
+      assert.equal(body.token, undefined);
+    }
 
-    await googleAuthController(req, res);
-    assert.equal(statusCode, 401);
-    assert.equal(body.token, undefined);
+    // 2. Access token minted for wrong OAuth audience must be rejected (401)
+    process.env.GOOGLE_CLIENT_ID = "klavo-expected-client-id.apps.googleusercontent.com";
+    globalThis.fetch = async (url) => {
+      if (String(url).includes("tokeninfo")) {
+        return {
+          ok: true,
+          json: async () => ({
+            aud: "other-attacker-app.apps.googleusercontent.com",
+            sub: "google-sub-123",
+            email: "victim@example.com",
+            email_verified: "true",
+          }),
+        };
+      }
+      return { ok: false, status: 401, json: async () => ({}) };
+    };
+    {
+      const { res, getResult } = createMockRes();
+      await googleAuthController({ body: { credential: "opaque-access-token" } }, res);
+      const { statusCode, body } = getResult();
+      assert.equal(statusCode, 401);
+      assert.match(body.message, /audience mismatch/i);
+      assert.equal(body.token, undefined);
+    }
+
+    // 3. Access token with matching audience but unverified email must be rejected (401)
+    globalThis.fetch = async (url) => {
+      if (String(url).includes("tokeninfo")) {
+        return {
+          ok: true,
+          json: async () => ({
+            aud: "klavo-expected-client-id.apps.googleusercontent.com",
+            sub: "google-sub-123",
+            email: "unverified@example.com",
+            email_verified: "false",
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          sub: "google-sub-123",
+          email: "unverified@example.com",
+          email_verified: false,
+        }),
+      };
+    };
+    {
+      const { res, getResult } = createMockRes();
+      await googleAuthController({ body: { credential: "opaque-access-token" } }, res);
+      const { statusCode, body } = getResult();
+      assert.equal(statusCode, 401);
+      assert.equal(body.token, undefined);
+    }
+
+    // 4. Malformed/forged JWT ID token must be rejected without leaking internal error details
+    {
+      const { res, getResult } = createMockRes();
+      await googleAuthController({ body: { credential: "header.payload.badsignature" } }, res);
+      const { statusCode, body } = getResult();
+      assert.equal(statusCode, 401);
+      assert.equal(body.error, undefined);
+      assert.equal(body.token, undefined);
+    }
   } finally {
     globalThis.fetch = originalFetch;
+    if (prevClientId === undefined) delete process.env.GOOGLE_CLIENT_ID;
+    else process.env.GOOGLE_CLIENT_ID = prevClientId;
   }
 });
 

@@ -163,15 +163,17 @@ docker compose exec backend node scripts/seedDemo.mjs
 
 ## Verified Benchmarks (Local Docker, MongoDB 7, Node 20)
 
-- `GET /api/projects`: up to `377.93 req/s` (`p50: 5.56 ms` at c=1, `89.96 ms` at c=50, `0%` errors)
-- `POST /api/tasks`: up to `238.43 req/s` (`p50: 7.63 ms` at c=1, `195.50 ms` at c=50, `0%` errors)
-- Socket.IO + Yjs CRDT propagation: `p50: 0.39 ms`, `p95: 0.79 ms`, `p99: 2.20 ms`
+- `GET /api/projects`: up to `312.48 req/s` (`p50: 7.10 ms` at c=1, `112.10 ms` at c=50, `0%` errors)
+- `POST /api/tasks`: up to `197.23 req/s` (`p50: 7.71 ms` at c=1, `245.51 ms` at c=50, `0%` errors)
+- `GET /api/tasks/project/:id` (305 tasks, optimized `.lean()` + `Map`): `47.19–58.26 req/s` (`p50: 18.91 ms` at c=1); paginated (`?page=1&limit=50`): `114.59–168.81 req/s` (`p50: 7.81 ms` at c=1)
+- Socket.IO + Yjs CRDT propagation: `p50: 0.68 ms`, `p95: 1.09 ms`, `p99: 4.35 ms`
 - See [Performance Testing](docs/PERFORMANCE_TESTING.md) and [raw JSON](docs/benchmarks/real_system_benchmark.json).
 
 ## Known Limitations
 
-- Enterprise SAML 2.0 / OIDC SSO is intentionally disabled (fail-closed) until XML-DSig X.509 / JWKS cryptographic verification is integrated.
-- `GET /api/tasks/project/:id` returns unpaginated populated tasks (`~20 req/s` at 305 tasks); pagination is recommended for large projects.
+- **Public Vercel Deployment**: Vercel hosts the stateless REST API only; no publicly hosted persistent WebSocket endpoint (`VITE_SOCKET_URL`) is currently provisioned, so real-time Socket.IO/Yjs collaboration is verified in local/Docker persistent mode only.
+- **Enterprise SAML 2.0 / OIDC SSO**: Intentionally disabled (fail-closed) until XML-DSig X.509 / JWKS cryptographic verification is integrated.
+- **Frontend Coverage Scope**: The 179 frontend unit tests measure JS state/utility modules; React JSX components are verified through `vite build` and Playwright E2E tests.
 
 ## Documentation
 

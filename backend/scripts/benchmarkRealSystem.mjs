@@ -141,12 +141,22 @@ async function main() {
     );
   }
 
-  // 3. Task retrieval / Kanban board load
+  // 3. Task retrieval / Kanban board load (unpaginated optimized + paginated)
   endpoints.getProjectTasks = [];
   for (const c of CONCURRENCY_LEVELS) {
     endpoints.getProjectTasks.push(
       await runConcurrentRequests(c, Math.max(50, c * 4), async () => {
         const res = await fetch(`${baseUrl}/api/tasks/project/${project._id}`, { headers });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      })
+    );
+  }
+
+  endpoints.getProjectTasksPaginated = [];
+  for (const c of CONCURRENCY_LEVELS) {
+    endpoints.getProjectTasksPaginated.push(
+      await runConcurrentRequests(c, Math.max(50, c * 4), async () => {
+        const res = await fetch(`${baseUrl}/api/tasks/project/${project._id}?page=1&limit=50`, { headers });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
       })
     );

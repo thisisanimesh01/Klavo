@@ -20,6 +20,13 @@ export const activeDocRooms = new Map();
 const MAX_YJS_UPDATE_BYTES = 2 * 1024 * 1024; // 2 MB bounded CRDT payload
 const POD_ID = `${process.pid}_${Math.random().toString(36).slice(2, 8)}`;
 let sharedIoRef = null;
+let localSeqCounter = 0;
+
+function nextMonotonicSeq(minSeq = 0) {
+  localSeqCounter = (localSeqCounter + 1) % 1000;
+  const candidate = Date.now() * 1000 + localSeqCounter;
+  return candidate > minSeq ? candidate : minSeq + 1;
+}
 
 // Global pub/sub sync listener for cross-pod document editing
 if (redisCoordinator && typeof redisCoordinator.on === "function") {
@@ -32,6 +39,7 @@ if (redisCoordinator && typeof redisCoordinator.on === "function") {
       const updateBuffer = Buffer.from(update, "base64");
       if (updateBuffer.byteLength > MAX_YJS_UPDATE_BYTES) return;
       Y.applyUpdate(room.doc, new Uint8Array(updateBuffer));
+      room.version = (room.version || 0) + 1;
       room.dirty = true;
       if (sharedIoRef) {
         sharedIoRef.to(`doc_collab_${documentId}`).emit("docSyncUpdate", {
@@ -43,6 +51,15 @@ if (redisCoordinator && typeof redisCoordinator.on === "function") {
       }
     } catch (e) {
       // Ignored
+    }
+  });
+
+  redisCoordinator.on("docAccessRevoked", ({ type, documentId, teamId, userId, senderPodId }) => {
+    if (senderPodId && senderPodId === POD_ID) return;
+    if (type === "workspace" && teamId && userId) {
+      revokeWorkspaceUserAccess(teamId, userId, { broadcast: false }).catch(() => {});
+    } else if (documentId) {
+      refreshDocumentCollaboratorAccess(documentId, userId, { broadcast: false }).catch(() => {});
     }
   });
 }
@@ -70,6 +87,97 @@ export const revokeDocumentUserAccess = (documentId, userId, canEdit = false, ha
       } else {
         collab.canEdit = Boolean(canEdit);
         collab.role = canEdit ? "editor" : "viewer";
+        if (sharedIoRef) {
+          const sock = sharedIoRef.sockets?.sockets?.get(socketId);
+          if (sock) {
+            sock.emit("collabPermissionUpdated", {
+              documentId,
+              userId: targetUserId,
+              role: collab.role,
+              canEdit: collab.canEdit,
+            });
+          }
+        }
+      }
+    }
+  }
+};
+
+/**
+ * Re-evaluates authoritative permissions from MongoDB for active collaborators in a document room
+ * and propagates revocation/downgrade across backend instances via Redis.
+ */
+export const refreshDocumentCollaboratorAccess = async (
+  documentId,
+  targetUserId = null,
+  { broadcast = true } = {}
+) => {
+  const docIdStr = documentId?.toString();
+  if (!docIdStr) return;
+
+  if (broadcast && redisCoordinator.connected) {
+    redisCoordinator
+      .publish("docAccessRevoked", {
+        type: "document",
+        documentId: docIdStr,
+        userId: targetUserId ? targetUserId.toString() : null,
+        senderPodId: POD_ID,
+      })
+      .catch(() => {});
+  }
+
+  const room = activeDocRooms.get(docIdStr);
+  if (!room) return;
+
+  const doc = await Document.findById(docIdStr);
+  const targetStr = targetUserId ? targetUserId.toString() : null;
+
+  for (const [socketId, collab] of Array.from(room.collaborators.entries())) {
+    if (targetStr && collab.userId !== targetStr) continue;
+    if (!doc) {
+      revokeDocumentUserAccess(docIdStr, collab.userId, false, false);
+      continue;
+    }
+    const perm = await resolveDocumentAccess(doc, collab.userId);
+    revokeDocumentUserAccess(docIdStr, collab.userId, perm.canEdit, perm.canRead);
+  }
+};
+
+/**
+ * Evicts a removed team/workspace member from all active document rooms, team rooms, and project rooms,
+ * and propagates the revocation across backend instances via Redis.
+ */
+export const revokeWorkspaceUserAccess = async (teamId, userId, { broadcast = true } = {}) => {
+  const teamIdStr = teamId?.toString();
+  const userIdStr = userId?.toString();
+  if (!teamIdStr || !userIdStr) return;
+
+  if (broadcast && redisCoordinator.connected) {
+    redisCoordinator
+      .publish("docAccessRevoked", {
+        type: "workspace",
+        teamId: teamIdStr,
+        userId: userIdStr,
+        senderPodId: POD_ID,
+      })
+      .catch(() => {});
+  }
+
+  for (const [documentId, room] of activeDocRooms.entries()) {
+    if (room.teamId === teamIdStr) {
+      revokeDocumentUserAccess(documentId, userIdStr, false, false);
+    }
+  }
+
+  if (sharedIoRef) {
+    for (const sock of sharedIoRef.sockets?.sockets?.values() || []) {
+      if (sock.user?._id?.toString() === userIdStr) {
+        sock.leave(`team_${teamIdStr}`);
+        for (const r of Array.from(sock.rooms || [])) {
+          if (r.startsWith("project_")) {
+            sock.leave(r);
+          }
+        }
       }
     }
   }
@@ -108,21 +216,69 @@ export const getCollaboratorColor = (userIdStr) => {
  */
 export const persistDocumentState = async (documentId) => {
   const room = activeDocRooms.get(documentId);
-  if (!room || !room.dirty) return true;
+  if (!room) return true;
 
-  try {
-    const updateBytes = Y.encodeStateAsUpdate(room.doc);
-    const yjsUpdateBase64 = Buffer.from(updateBytes).toString("base64");
-
-    await Document.findByIdAndUpdate(documentId, {
-      yjsUpdate: yjsUpdateBase64,
-    });
-    room.dirty = false;
-    return true;
-  } catch (err) {
-    console.error(`Failed to persist document ${documentId} Yjs state:`, err);
-    return false;
+  if (room.persistingPromise) {
+    room.pendingPersist = true;
+    return room.persistingPromise;
   }
+
+  const runPersist = async () => {
+    try {
+      while ((room.version || 0) > (room.persistedVersion || 0) || room.dirty) {
+        room.pendingPersist = false;
+        const targetVersion = room.version || 0;
+        const updateBytes = Y.encodeStateAsUpdate(room.doc);
+        const yjsUpdateBase64 = Buffer.from(updateBytes).toString("base64");
+        const nextSeq = nextMonotonicSeq(room.lastPersistedSeq || 0);
+
+        const updated = await Document.findOneAndUpdate(
+          {
+            _id: documentId,
+            $or: [{ yjsSeq: { $exists: false } }, { yjsSeq: { $lt: nextSeq } }],
+          },
+          {
+            $set: {
+              yjsUpdate: yjsUpdateBase64,
+              yjsSeq: nextSeq,
+            },
+          },
+          { new: true }
+        );
+
+        if (updated) {
+          room.lastPersistedSeq = updated.yjsSeq || nextSeq;
+          room.persistedVersion = Math.max(room.persistedVersion || 0, targetVersion);
+          room.dirty = (room.version || 0) > room.persistedVersion;
+        } else {
+          // A newer snapshot already exists in MongoDB; merge it and retry if needed
+          const latest = await Document.findById(documentId).select("yjsUpdate yjsSeq");
+          if (latest?.yjsUpdate) {
+            Y.applyUpdate(room.doc, new Uint8Array(Buffer.from(latest.yjsUpdate, "base64")));
+            room.lastPersistedSeq = latest.yjsSeq || nextSeq;
+            room.version = (room.version || 0) + 1;
+            room.dirty = true;
+          } else {
+            return false;
+          }
+        }
+
+        if (!room.pendingPersist && (room.version || 0) <= (room.persistedVersion || 0)) {
+          break;
+        }
+      }
+      return !room.dirty;
+    } catch (err) {
+      room.dirty = true;
+      console.error(`Failed to persist document ${documentId} Yjs state:`, err);
+      return false;
+    } finally {
+      room.persistingPromise = null;
+    }
+  };
+
+  room.persistingPromise = runPersist();
+  return room.persistingPromise;
 };
 
 /**
@@ -185,6 +341,11 @@ export const initDocumentSockets = (io, socket) => {
           collaborators: new Map(),
           debounceTimer: null,
           dirty: false,
+          version: 0,
+          persistedVersion: 0,
+          lastPersistedSeq: doc.yjsSeq || 0,
+          persistingPromise: null,
+          pendingPersist: false,
           restoreEpoch: 1,
         };
         activeDocRooms.set(documentId, room);
@@ -241,9 +402,21 @@ export const initDocumentSockets = (io, socket) => {
     const room = activeDocRooms.get(documentId);
     if (!room || !room.connectedSockets.has(socket.id)) return;
 
-    // EPOCH PROTECTION GATE: Reject stale in-flight updates generated before an authoritative restoration
+    // EPOCH PROTECTION GATE: Reject invalid, missing, or stale pre-restore epochs consistently
     const currentRoomEpoch = room.restoreEpoch || 1;
-    if (epoch !== undefined && epoch !== null && epoch < currentRoomEpoch) {
+    if (typeof epoch !== "number" || !Number.isInteger(epoch) || epoch < 1) {
+      socket.emit("collabError", {
+        message: "Invalid or missing restoreEpoch for CRDT update",
+      });
+      socket.emit("docSyncInit", {
+        documentId,
+        update: Buffer.from(Y.encodeStateAsUpdate(room.doc)).toString("base64"),
+        epoch: currentRoomEpoch,
+        collaborators: Array.from(room.collaborators.values()),
+      });
+      return;
+    }
+    if (epoch < currentRoomEpoch) {
       // Discard stale pre-restore update and instruct client to align with current epoch
       socket.emit("docSyncInit", {
         documentId,
@@ -274,6 +447,7 @@ export const initDocumentSockets = (io, socket) => {
 
       // Apply CRDT update conflict-free
       Y.applyUpdate(room.doc, updateArray);
+      room.version = (room.version || 0) + 1;
       room.dirty = true;
 
       // Broadcast update to all other collaborators in the room with epoch

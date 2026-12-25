@@ -62,6 +62,11 @@ const documentSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    // Monotonic snapshot sequence to prevent stale writes from overwriting newer CRDT state
+    yjsSeq: {
+      type: Number,
+      default: 0,
+    },
     // Folder association (null = Root / Unfiled)
     folderId: {
       type: mongoose.Schema.Types.ObjectId,

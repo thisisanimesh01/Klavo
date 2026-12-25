@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-25T04:25:34.889Z",
-  "gitSha": "febc44d",
+  "generatedAt": "2026-12-25T04:58:37.016Z",
+  "gitSha": "bff2fed",
   "environment": {
     "nodeVersion": "v20.20.2",
     "platform": "linux",
@@ -10,9 +10,9 @@
     "topology": "Local Docker (Node.js + Express + Socket.IO + MongoDB 7)"
   },
   "memoryMb": {
-    "rss": 203.05,
-    "heapUsed": 59.88,
-    "heapTotal": 122.09
+    "rss": 194.02,
+    "heapUsed": 67.88,
+    "heapTotal": 104.59
   },
   "endpoints": {
     "listProjects": [
@@ -21,40 +21,40 @@
         "requests": 50,
         "errors": 0,
         "errorRate": 0,
-        "throughputRps": 173.45,
-        "p50Ms": 5.56,
-        "p95Ms": 8.29,
-        "p99Ms": 11.24
+        "throughputRps": 107.66,
+        "p50Ms": 7.1,
+        "p95Ms": 13.47,
+        "p99Ms": 101.64
       },
       {
         "concurrency": 10,
         "requests": 50,
         "errors": 0,
         "errorRate": 0,
-        "throughputRps": 290.32,
-        "p50Ms": 33.16,
-        "p95Ms": 49.6,
-        "p99Ms": 62.68
+        "throughputRps": 264.25,
+        "p50Ms": 35.15,
+        "p95Ms": 53.18,
+        "p99Ms": 67.48
       },
       {
         "concurrency": 25,
         "requests": 100,
         "errors": 0,
         "errorRate": 0,
-        "throughputRps": 323.24,
-        "p50Ms": 68.21,
-        "p95Ms": 175.72,
-        "p99Ms": 221.04
+        "throughputRps": 272.34,
+        "p50Ms": 78.44,
+        "p95Ms": 213.66,
+        "p99Ms": 267.74
       },
       {
         "concurrency": 50,
         "requests": 200,
         "errors": 0,
         "errorRate": 0,
-        "throughputRps": 377.93,
-        "p50Ms": 89.96,
-        "p95Ms": 412.88,
-        "p99Ms": 431.52
+        "throughputRps": 312.48,
+        "p50Ms": 112.1,
+        "p95Ms": 492.83,
+        "p99Ms": 517.97
       }
     ],
     "createTask": [
@@ -63,40 +63,40 @@
         "requests": 40,
         "errors": 0,
         "errorRate": 0,
-        "throughputRps": 124.89,
-        "p50Ms": 7.63,
-        "p95Ms": 11.24,
-        "p99Ms": 14.26
+        "throughputRps": 114.98,
+        "p50Ms": 7.71,
+        "p95Ms": 14.59,
+        "p99Ms": 20.18
       },
       {
         "concurrency": 10,
         "requests": 40,
         "errors": 0,
         "errorRate": 0,
-        "throughputRps": 189.74,
-        "p50Ms": 47.57,
-        "p95Ms": 64.47,
-        "p99Ms": 65.66
+        "throughputRps": 166.38,
+        "p50Ms": 53.44,
+        "p95Ms": 77.23,
+        "p99Ms": 80.02
       },
       {
         "concurrency": 25,
         "requests": 75,
         "errors": 0,
         "errorRate": 0,
-        "throughputRps": 238.43,
-        "p50Ms": 98.53,
-        "p95Ms": 127.69,
-        "p99Ms": 148.09
+        "throughputRps": 189.48,
+        "p50Ms": 119.31,
+        "p95Ms": 155.53,
+        "p99Ms": 177.68
       },
       {
         "concurrency": 50,
         "requests": 150,
         "errors": 0,
         "errorRate": 0,
-        "throughputRps": 218.62,
-        "p50Ms": 195.5,
-        "p95Ms": 343.81,
-        "p99Ms": 359.23
+        "throughputRps": 197.23,
+        "p50Ms": 245.51,
+        "p95Ms": 319.76,
+        "p99Ms": 368.7
       }
     ],
     "getProjectTasks": [
@@ -105,47 +105,89 @@
         "requests": 50,
         "errors": 0,
         "errorRate": 0,
-        "throughputRps": 18.36,
-        "p50Ms": 49.79,
-        "p95Ms": 82.82,
-        "p99Ms": 120.01
+        "throughputRps": 47.19,
+        "p50Ms": 18.91,
+        "p95Ms": 33.22,
+        "p99Ms": 50.99
       },
       {
         "concurrency": 10,
         "requests": 50,
         "errors": 0,
         "errorRate": 0,
-        "throughputRps": 19.58,
-        "p50Ms": 512.06,
-        "p95Ms": 673.92,
-        "p99Ms": 855.18
+        "throughputRps": 56.39,
+        "p50Ms": 173.59,
+        "p95Ms": 206.46,
+        "p99Ms": 211.07
       },
       {
         "concurrency": 25,
         "requests": 100,
         "errors": 0,
         "errorRate": 0,
-        "throughputRps": 20.34,
-        "p50Ms": 1195.18,
-        "p95Ms": 1752.98,
-        "p99Ms": 2198.97
+        "throughputRps": 58.26,
+        "p50Ms": 382,
+        "p95Ms": 814.57,
+        "p99Ms": 834.02
       },
       {
         "concurrency": 50,
         "requests": 200,
         "errors": 0,
         "errorRate": 0,
-        "throughputRps": 20.96,
-        "p50Ms": 2093.99,
-        "p95Ms": 3551.54,
-        "p99Ms": 3979.53
+        "throughputRps": 51.48,
+        "p50Ms": 913.81,
+        "p95Ms": 1438.91,
+        "p99Ms": 1639.89
+      }
+    ],
+    "getProjectTasksPaginated": [
+      {
+        "concurrency": 1,
+        "requests": 50,
+        "errors": 0,
+        "errorRate": 0,
+        "throughputRps": 116.03,
+        "p50Ms": 7.81,
+        "p95Ms": 14.3,
+        "p99Ms": 18.07
+      },
+      {
+        "concurrency": 10,
+        "requests": 50,
+        "errors": 0,
+        "errorRate": 0,
+        "throughputRps": 163.01,
+        "p50Ms": 52.63,
+        "p95Ms": 102.9,
+        "p99Ms": 141.15
+      },
+      {
+        "concurrency": 25,
+        "requests": 100,
+        "errors": 0,
+        "errorRate": 0,
+        "throughputRps": 168.81,
+        "p50Ms": 141.75,
+        "p95Ms": 182.99,
+        "p99Ms": 190.83
+      },
+      {
+        "concurrency": 50,
+        "requests": 200,
+        "errors": 0,
+        "errorRate": 0,
+        "throughputRps": 114.59,
+        "p50Ms": 412.97,
+        "p95Ms": 717.76,
+        "p99Ms": 1008.1
       }
     ]
   },
   "crdtPropagation": {
     "samples": 30,
-    "p50Ms": 0.39,
-    "p95Ms": 0.79,
-    "p99Ms": 2.2
+    "p50Ms": 0.68,
+    "p95Ms": 1.09,
+    "p99Ms": 4.35
   }
 }

@@ -12,27 +12,35 @@
 
 | Endpoint | Concurrency | Requests | Throughput (req/s) | p50 (ms) | p95 (ms) | p99 (ms) |
 |---|---|---|---|---|---|---|
-| `GET /api/projects` | 1 | 50 | 173.45 | 5.56 | 8.29 | 11.24 |
-| `GET /api/projects` | 10 | 50 | 290.32 | 33.16 | 49.60 | 62.68 |
-| `GET /api/projects` | 25 | 100 | 323.24 | 68.21 | 175.72 | 221.04 |
-| `GET /api/projects` | 50 | 200 | 377.93 | 89.96 | 412.88 | 431.52 |
-| `POST /api/tasks` | 1 | 40 | 124.89 | 7.63 | 11.24 | 14.26 |
-| `POST /api/tasks` | 10 | 40 | 189.74 | 47.57 | 64.47 | 65.66 |
-| `POST /api/tasks` | 25 | 75 | 238.43 | 98.53 | 127.69 | 148.09 |
-| `POST /api/tasks` | 50 | 150 | 218.62 | 195.50 | 343.81 | 359.23 |
-| `GET /api/tasks/project/:id` (305 tasks) | 1 | 50 | 18.36 | 49.79 | 82.82 | 120.01 |
-| `GET /api/tasks/project/:id` (305 tasks) | 10 | 50 | 19.58 | 512.06 | 673.92 | 855.18 |
-| `GET /api/tasks/project/:id` (305 tasks) | 25 | 100 | 20.34 | 1195.18 | 1752.98 | 2198.97 |
-| `GET /api/tasks/project/:id` (305 tasks) | 50 | 200 | 20.96 | 2093.99 | 3551.54 | 3979.53 |
+| `GET /api/projects` | 1 | 50 | 107.66 | 7.10 | 13.47 | 101.64 |
+| `GET /api/projects` | 10 | 50 | 264.25 | 35.15 | 53.18 | 67.48 |
+| `GET /api/projects` | 25 | 100 | 272.34 | 78.44 | 213.66 | 267.74 |
+| `GET /api/projects` | 50 | 200 | 312.48 | 112.10 | 492.83 | 517.97 |
+| `POST /api/tasks` | 1 | 40 | 114.98 | 7.71 | 14.59 | 20.18 |
+| `POST /api/tasks` | 10 | 40 | 166.38 | 53.44 | 77.23 | 80.02 |
+| `POST /api/tasks` | 25 | 75 | 189.48 | 119.31 | 155.53 | 177.68 |
+| `POST /api/tasks` | 50 | 150 | 197.23 | 245.51 | 319.76 | 368.70 |
+| `GET /api/tasks/project/:id` (305 tasks, optimized) | 1 | 50 | 47.19 | 18.91 | 33.22 | 50.99 |
+| `GET /api/tasks/project/:id` (305 tasks, optimized) | 10 | 50 | 56.39 | 173.59 | 206.46 | 211.07 |
+| `GET /api/tasks/project/:id` (305 tasks, optimized) | 25 | 100 | 58.26 | 382.00 | 814.57 | 834.02 |
+| `GET /api/tasks/project/:id` (305 tasks, optimized) | 50 | 200 | 51.48 | 913.81 | 1438.91 | 1639.89 |
+| `GET /api/tasks/project/:id?page=1&limit=50` | 1 | 50 | 116.03 | 7.81 | 14.30 | 18.07 |
+| `GET /api/tasks/project/:id?page=1&limit=50` | 10 | 50 | 163.01 | 52.63 | 102.90 | 141.15 |
+| `GET /api/tasks/project/:id?page=1&limit=50` | 25 | 100 | 168.81 | 141.75 | 182.99 | 190.83 |
+| `GET /api/tasks/project/:id?page=1&limit=50` | 50 | 200 | 114.59 | 412.97 | 717.76 | 1008.10 |
 
-## 3. End-to-End Socket.IO Yjs CRDT Propagation (30 Samples)
-- **p50**: `0.39 ms`
-- **p95**: `0.79 ms`
-- **p99**: `2.20 ms`
+## 3. Before vs After Optimization (`GET /api/tasks/project/:id`, 305 Tasks)
+- **Before** (full Mongoose hydration + `$O(N^2)$` subtask filter): `18.36–20.96 req/s` (`p50: 49.79 ms` at `c=1`, `2093.99 ms` at `c=50`).
+- **After** (`.lean()`, `-statusHistory` projection, `$O(N)` `Map` subtask aggregation): `47.19–58.26 req/s` (**2.5–2.9x** throughput, `p50: 18.91 ms` at `c=1`, `913.81 ms` at `c=50`).
+- **After + Backward-Compatible Pagination (`?page=1&limit=50`)**: `114.59–168.81 req/s` (**5.5–8.3x** throughput, `p50: 7.81 ms` at `c=1`, `412.97 ms` at `c=50`).
 
-## 4. Process Memory & Frontend Bundle Optimization
-- **Backend Memory (post-benchmark)**: RSS `203.05 MB`, `heapUsed` `59.88 MB`, `heapTotal` `122.09 MB`.
+## 4. End-to-End Socket.IO Yjs CRDT Propagation (30 Samples)
+- **p50**: `0.68 ms`
+- **p95**: `1.09 ms`
+- **p99**: `4.35 ms`
+
+## 5. Process Memory & Frontend Bundle Optimization
+- **Backend Memory (post-benchmark)**: RSS `194.02 MB`, `heapUsed` `67.88 MB`, `heapTotal` `104.59 MB`.
 - **Frontend Vite Code Splitting (`frontend/vite.config.js`)**:
   - `index` reduced from `899.98 kB` to `624.14 kB` (`163.87 kB` gzip).
   - `collabSocketProvider` reduced from `582.24 kB` to `44.88 kB` (`9.76 kB` gzip) by splitting `vendor-editor` (`427.01 kB`), `vendor-react` (`215.97 kB`), `vendor-collab` (`147.73 kB`), and `vendor-icons` (`53.57 kB`).
-- **Identified Bottleneck**: `GET /api/tasks/project/:id` saturates at ~20 req/s when returning 305 populated tasks without pagination; paginating or slimming `.populate()` projections is the next recommended optimization.

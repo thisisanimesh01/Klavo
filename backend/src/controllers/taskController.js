@@ -235,6 +235,9 @@ export const getTasksByProject = async (req, res) => {
       customFieldFilters,
       sortBy,
       sortOrder,
+      page,
+      limit,
+      paginated,
     } = req.query;
 
     const { hasAccess, project } = await checkProjectAccess(projectId, req.user._id);
@@ -280,24 +283,53 @@ export const getTasksByProject = async (req, res) => {
 
     const sortConfig = buildTaskSortConfig(sortBy, sortOrder);
 
-    const projectWorkflow = await Workflow.findOne({ projectId });
-    const tasks = await Task.find(query)
+    const parsedLimit = limit !== undefined ? Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200) : null;
+    const parsedPage = page !== undefined ? Math.max(parseInt(page, 10) || 1, 1) : 1;
+
+    const projectWorkflow = await Workflow.findOne({ projectId }).lean();
+    let taskQuery = Task.find(query)
+      .select("-statusHistory")
       .populate("assignedTo", "name email avatar")
       .populate("templateId", "name")
       .populate("sprintId", "name status")
       .populate("milestoneId", "name status dueDate")
       .populate("parentId", "title status")
       .populate("dependencies.taskId", "title status priority")
-      .sort(sortConfig);
+      .sort(sortConfig)
+      .lean();
 
-    // Compute subtask counts and blocker presence for each task
+    let totalCount = null;
+    if (parsedLimit !== null) {
+      totalCount = await Task.countDocuments(query);
+      taskQuery = taskQuery.skip((parsedPage - 1) * parsedLimit).limit(parsedLimit);
+    }
+
+    const tasks = await taskQuery;
+
+    // Aggregate subtask counts in O(N) using a Map
     const taskIds = tasks.map((t) => t._id);
-    const subtasks = await Task.find({ parentId: { $in: taskIds } }).select("parentId status");
+    const subtasks =
+      taskIds.length > 0
+        ? await Task.find({ parentId: { $in: taskIds } }).select("parentId status").lean()
+        : [];
+
+    const subtaskMap = new Map();
+    for (const st of subtasks) {
+      const pid = st.parentId?.toString();
+      if (!pid) continue;
+      let entry = subtaskMap.get(pid);
+      if (!entry) {
+        entry = { total: 0, completed: 0 };
+        subtaskMap.set(pid, entry);
+      }
+      entry.total += 1;
+      if (isStatusCompleted(st.status, projectWorkflow)) {
+        entry.completed += 1;
+      }
+    }
 
     const tasksWithDetails = tasks.map((t) => {
-      const tSubtasks = subtasks.filter((st) => st.parentId?.toString() === t._id.toString());
-      const totalSubtasks = tSubtasks.length;
-      const completedSubtasks = tSubtasks.filter((st) => isStatusCompleted(st.status, projectWorkflow)).length;
+      const counts = subtaskMap.get(t._id.toString()) || { total: 0, completed: 0 };
 
       // Check if blocked by any incomplete task
       const hasUnresolvedBlockers = (t.dependencies || []).some(
@@ -305,12 +337,29 @@ export const getTasksByProject = async (req, res) => {
       );
 
       return {
-        ...t.toObject(),
-        totalSubtasks,
-        completedSubtasks,
+        ...t,
+        totalSubtasks: counts.total,
+        completedSubtasks: counts.completed,
         isBlocked: hasUnresolvedBlockers,
       };
     });
+
+    if (totalCount !== null) {
+      res.setHeader("X-Total-Count", String(totalCount));
+      res.setHeader("X-Page", String(parsedPage));
+      res.setHeader("X-Limit", String(parsedLimit));
+      if (paginated === "true") {
+        return res.json({
+          tasks: tasksWithDetails,
+          pagination: {
+            page: parsedPage,
+            limit: parsedLimit,
+            total: totalCount,
+            totalPages: Math.ceil(totalCount / parsedLimit),
+          },
+        });
+      }
+    }
 
     res.json(tasksWithDetails);
   } catch (err) {
