@@ -33,7 +33,7 @@ services:
       PORT: 5050
       MONGO_URI: mongodb://mongo:27017/klavo_local
       REDIS_URL: redis://redis:6379
-      JWT_SECRET: local-dev-only-jwt-secret-change-me
+      JWT_SECRET: local_dev_only_jwt_secret_change_me
       FRONTEND_URL: http://localhost:5173
     command: ["npm", "run", "dev"]
     depends_on:

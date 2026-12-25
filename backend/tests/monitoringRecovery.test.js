@@ -306,8 +306,8 @@ describe("REL-07: Monitoring, Logging, Backups & Recovery Test Suite", () => {
   });
 
   after(async () => {
-    if (mongoose.connection.readyState === 1) {
-      await mongoose.connection.close();
+    if (mongoose.connection.readyState !== 0) {
+      await mongoose.disconnect();
     }
   });
 });
