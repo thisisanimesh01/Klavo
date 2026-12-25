@@ -52,32 +52,25 @@ test.describe("Multi-User Real-Time Browser Collaboration (Dual Context + Tiptap
         await closeWizardB.click();
       }
 
-      // 3. Alice creates Team, adds Bob, creates Project & Document via authenticated API using Context A token
-      const tokenA = await pageA.evaluate(() => localStorage.getItem("token"));
-      expect(tokenA).toBeTruthy();
-
+      // 3. Alice creates Team, adds Bob, creates Project & Document via authenticated API (using Context A session cookie)
       const teamRes = await pageA.request.post(`${env.baseUrl}/api/teams`, {
-        headers: { Authorization: `Bearer ${tokenA}` },
         data: { name: `Collab E2E Team ${suffix}` },
       });
       expect(teamRes.ok()).toBeTruthy();
       const team = await teamRes.json();
 
       const addRes = await pageA.request.post(`${env.baseUrl}/api/teams/add-member`, {
-        headers: { Authorization: `Bearer ${tokenA}` },
         data: { teamId: team._id, email: bobEmail, role: "member" },
       });
       expect(addRes.ok()).toBeTruthy();
 
       const projRes = await pageA.request.post(`${env.baseUrl}/api/projects`, {
-        headers: { Authorization: `Bearer ${tokenA}` },
         data: { name: `Collab E2E Project ${suffix}`, teamId: team._id },
       });
       expect(projRes.ok()).toBeTruthy();
       const project = await projRes.json();
 
       const docRes = await pageA.request.post(`${env.baseUrl}/api/documents`, {
-        headers: { Authorization: `Bearer ${tokenA}` },
         data: { title: `Collab Spec ${suffix}`, projectId: project._id, content: "" },
       });
       expect(docRes.ok()).toBeTruthy();
