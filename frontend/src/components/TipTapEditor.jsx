@@ -4,7 +4,8 @@ import StarterKit from "@tiptap/starter-kit";
 import Underline from "@tiptap/extension-underline";
 import Link from "@tiptap/extension-link";
 import Collaboration from "@tiptap/extension-collaboration";
-import CollaborationCursor from "@tiptap/extension-collaboration-cursor";
+import { Extension } from "@tiptap/core";
+import { yCursorPlugin } from "@tiptap/y-tiptap";
 import {
   Bold,
   Italic,
@@ -66,12 +67,31 @@ export default function TipTapEditor({
     );
 
     if (provider && provider.awareness) {
+      const collabUser = {
+        name: user?.name || "Anonymous",
+        color: user?.color || "#6366f1",
+      };
       extensions.push(
-        CollaborationCursor.configure({
-          provider: provider,
-          user: {
-            name: user?.name || "Anonymous",
-            color: user?.color || "#6366f1",
+        Extension.create({
+          name: "collaborationCursor",
+          priority: 999,
+          addProseMirrorPlugins() {
+            provider.awareness.setLocalStateField("user", collabUser);
+            return [
+              yCursorPlugin(provider.awareness, {
+                cursorBuilder: (u) => {
+                  const cursor = document.createElement("span");
+                  cursor.classList.add("collaboration-cursor__caret");
+                  cursor.setAttribute("style", `border-color: ${u?.color || "#6366f1"}`);
+                  const label = document.createElement("div");
+                  label.classList.add("collaboration-cursor__label");
+                  label.setAttribute("style", `background-color: ${u?.color || "#6366f1"}`);
+                  label.insertBefore(document.createTextNode(u?.name || "Anonymous"), null);
+                  cursor.insertBefore(label, null);
+                  return cursor;
+                },
+              }),
+            ];
           },
         })
       );
