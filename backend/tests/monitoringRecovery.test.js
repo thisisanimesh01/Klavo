@@ -222,7 +222,9 @@ describe("REL-07: Monitoring, Logging, Backups & Recovery Test Suite", () => {
       // Connect in-memory or fallback
       if (mongoose.connection.readyState !== 1) {
         try {
-          await mongoose.connect(process.env.MONGO_URI || "mongodb://127.0.0.1:27017/klavo");
+          await mongoose.connect(process.env.MONGO_URI || "mongodb://127.0.0.1:27017/klavo", {
+            autoIndex: false,
+          });
         } catch {
           // If mongod not available in sandboxed test run, skip live DB test
           return;
